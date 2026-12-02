@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "start": "node-red --settings settings.js --userDir .runtime",
-    "test": "node --test ../test/inventory.test.js"
+    "test": "node --test ../test/inventory.test.js ../test/rack.test.js"
   },
   "dependencies": {
     "node-red": "4.1.7"

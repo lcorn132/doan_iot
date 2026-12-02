@@ -1,7 +1,53 @@
 const LOW_STOCK_PERCENT = 15;
-const RECOVERY_PERCENT = 20;
-const DEFAULT_TRAY_ID = 'tray-demo';
-const WOKWI_TOPIC_PREFIX = 'rack30/wokwi/a6c13d8e/';
+const RECOVERY_PERCENT = LOW_STOCK_PERCENT;
+const DEFAULT_TRAY_ID = 'tray-demo-01';
+const PREVIOUS_FIRST_TRAY_ID = 'tray-demo';
+const DEMO_CONFIG_VERSION = 2;
+const DEMO_RACK_SCHEMA = 3;
+const WOKWI_FULL_SCALE_GRAMS = 5000;
+const WOKWI_WEIGHT_TOLERANCE_GRAMS = 0.01;
+const WOKWI_PRESENCE_TIMEOUT_MS = 30_000;
+const LEGACY_TRAY_ID = 'K01-K01';
+const WOKWI_PREFIX = 'rack30/wokwi/a6c13d8e/';
+const LEGACY_PREFIX = 'iot/nhom10/K01-K01/';
+
+const MAX_DEMO_TRAYS = 5;
+const DEMO_TRAY_IDS = Array.from({ length: MAX_DEMO_TRAYS }, (_, index) => demoTrayId(index + 1));
+
+function demoTrayId(index) {
+  return `tray-demo-${String(index).padStart(2, '0')}`;
+}
+
+function isDemoTrayId(trayId) {
+  return DEMO_TRAY_IDS.includes(trayId);
+}
+
+function defaultDemoTrayConfig(index, baseConfig) {
+  return {
+    ...baseConfig,
+    id: demoTrayId(index),
+    name: index === 1 ? baseConfig.name : `Khay linh kiện M3 ${index}`,
+    sku: index === 1 ? baseConfig.sku : `M3-WASHER-${String(index).padStart(2, '0')}`,
+    configVersion: DEMO_CONFIG_VERSION,
+    active: true,
+    recoveryThresholdPercent: index === 1 ? baseConfig.recoveryThresholdPercent : 20,
+    demoRackIndex: index,
+  };
+}
+
+function updateTrayRuntimeForActivation(store, trayId) {
+  const runtime = store.trays[trayId];
+  if (!runtime) return;
+
+  store.trays[trayId] = {
+    ...runtime,
+    online: false,
+    health: 'offline',
+    sensorValid: false,
+    isLowStock: false,
+    actuatorLed: 'off',
+  };
+}
 
 function calculateInventory({
   grossWeightGrams,
@@ -29,7 +75,7 @@ function calculateInventory({
     maxCapacityUnits,
     Math.round(netWeightGrams / itemMassGrams),
   );
-  const stockPercent = Math.min(100, (quantity / maxCapacityUnits) * 100);
+  const stockPercent = Math.min(100, 100 * quantity / maxCapacityUnits);
 
   return {
     netWeightGrams,
@@ -50,8 +96,8 @@ function transitionStockAlert({
   }
   if (stockPercent < 0 || stockPercent > 100 || episode < 0 || !Number.isInteger(episode)
     || lowThreshold < 0 || lowThreshold >= 100 || recoveryThreshold > 100
-    || recoveryThreshold <= lowThreshold) {
-    throw new RangeError('Recovery threshold must be above low threshold and at most 100%');
+    || recoveryThreshold < lowThreshold) {
+    throw new RangeError('Recovery threshold must be at least the low threshold and at most 100%');
   }
 
   if (!isLowStock && stockPercent < lowThreshold) {
@@ -78,32 +124,105 @@ function transitionStockAlert({
 }
 
 function createInitialStore() {
-  return {
+  const store = {
+    demoRackSchema: DEMO_RACK_SCHEMA,
     configs: {
       [DEFAULT_TRAY_ID]: {
         id: DEFAULT_TRAY_ID,
         name: 'Khay linh kiện M3',
         sku: 'M3-WASHER',
         itemMassGrams: 2.5,
-        maxCapacityUnits: 200,
-        tareWeightGrams: 350,
+        maxCapacityUnits: 2000,
+        tareWeightGrams: 0,
         lowThresholdPercent: LOW_STOCK_PERCENT,
         recoveryThresholdPercent: RECOVERY_PERCENT,
-        configVersion: 1,
+        configVersion: DEMO_CONFIG_VERSION,
       },
     },
     trays: {},
     orders: [],
     alerts: [],
     nextAlertId: 1,
-    wokwi: { connected: false, lastSeenAt: null },
   };
+  return configureDemoRack(store, MAX_DEMO_TRAYS).store;
 }
 
 function ensureStore(store) {
   return store && store.configs && store.trays && Array.isArray(store.orders)
     ? store
     : createInitialStore();
+}
+
+function migrateDemoCalibration(store) {
+  const previousConfig = store.configs[PREVIOUS_FIRST_TRAY_ID];
+  if (previousConfig) {
+    store.configs[DEFAULT_TRAY_ID] ??= { ...previousConfig, id: DEFAULT_TRAY_ID };
+    delete store.configs[PREVIOUS_FIRST_TRAY_ID];
+  }
+  const previousState = store.trays[PREVIOUS_FIRST_TRAY_ID];
+  if (previousState) {
+    store.trays[DEFAULT_TRAY_ID] ??= { ...previousState, id: DEFAULT_TRAY_ID };
+    delete store.trays[PREVIOUS_FIRST_TRAY_ID];
+  }
+  for (const entry of [...store.orders, ...(store.alerts || [])]) {
+    if (entry.trayId !== PREVIOUS_FIRST_TRAY_ID) continue;
+    entry.trayId = DEFAULT_TRAY_ID;
+    if (entry.id.startsWith(`restock-${PREVIOUS_FIRST_TRAY_ID}-`)) {
+      entry.id = entry.id.replace(PREVIOUS_FIRST_TRAY_ID, DEFAULT_TRAY_ID);
+    }
+  }
+
+  const defaults = createInitialStore().configs;
+  for (const [id, defaultConfig] of Object.entries(defaults)) {
+    const config = store.configs[id] ?? { ...defaultConfig, active: defaultConfig.demoRackIndex <= (store.demoTrayCount ?? MAX_DEMO_TRAYS) };
+    config.demoRackIndex = defaultConfig.demoRackIndex;
+    if (config.itemMassGrams === 2.5 && config.maxCapacityUnits === 200 && config.tareWeightGrams === 350) {
+      config.maxCapacityUnits = defaultConfig.maxCapacityUnits;
+      config.tareWeightGrams = defaultConfig.tareWeightGrams;
+    }
+    config.configVersion = Math.max(DEMO_CONFIG_VERSION, (Number(config.configVersion) || 0) + 1);
+    store.configs[id] = config;
+  }
+}
+
+function migrateDemoRack(currentStore) {
+  const store = ensureStore(currentStore);
+  if (store.demoRackSchema === DEMO_RACK_SCHEMA) return store;
+
+  if (store.demoRackSchema !== DEMO_CONFIG_VERSION) migrateDemoCalibration(store);
+  for (const config of Object.values(store.configs)) {
+    if (isDemoTrayId(config.id)) continue;
+    config.active = false;
+    updateTrayRuntimeForActivation(store, config.id);
+  }
+  store.demoTrayCount = DEMO_TRAY_IDS.filter(id => store.configs[id]?.active !== false).length;
+  store.demoRackSchema = DEMO_RACK_SCHEMA;
+  return store;
+}
+
+function configureDemoRack(currentStore, requestedCount) {
+  const store = ensureStore(currentStore);
+  const trayCount = Number(requestedCount);
+  if (!Number.isInteger(trayCount) || trayCount < 1 || trayCount > MAX_DEMO_TRAYS) {
+    throw new RangeError(`trayCount must be an integer between 1 and ${MAX_DEMO_TRAYS}`);
+  }
+
+  const baseConfig = store.configs[DEFAULT_TRAY_ID];
+  const configs = [];
+  for (let index = 1; index <= MAX_DEMO_TRAYS; index += 1) {
+    const id = demoTrayId(index);
+    const config = store.configs[id] || defaultDemoTrayConfig(index, baseConfig);
+    const active = index <= trayCount;
+    if (config.active !== active) config.configVersion += 1;
+    config.active = active;
+    config.demoRackIndex = index;
+    store.configs[id] = config;
+    if (!config.active) updateTrayRuntimeForActivation(store, id);
+    configs.push(config);
+  }
+
+  store.demoTrayCount = trayCount;
+  return { store, trayCount, configs };
 }
 
 function appendAlert(store, trayId, type, message, timestamp) {
@@ -120,7 +239,7 @@ function appendAlert(store, trayId, type, message, timestamp) {
   return alert;
 }
 
-function processTelemetry(currentStore, topic, payload, timestamp = new Date().toISOString()) {
+function processTelemetry(currentStore, topic, payload, timestamp = new Date().toISOString(), legacy) {
   const store = ensureStore(currentStore);
   const match = /^inventory\/([^/]+)\/telemetry$/.exec(topic || '');
   if (!match || !payload || typeof payload !== 'object') {
@@ -128,7 +247,8 @@ function processTelemetry(currentStore, topic, payload, timestamp = new Date().t
   }
 
   const trayId = match[1];
-  const config = store.configs[trayId];
+  const config = legacy?.config || store.configs[trayId];
+  if (config?.active === false || (trayId.startsWith('tray-demo-') && !isDemoTrayId(trayId))) return { store };
   const previous = store.trays[trayId] || {
     id: trayId,
     online: true,
@@ -136,13 +256,21 @@ function processTelemetry(currentStore, topic, payload, timestamp = new Date().t
     isLowStock: false,
     episode: 0,
   };
-  const grossWeightGrams = Number(payload.grossWeightGrams);
-  const sensorValid = payload.sensorValid !== false
-    && Number.isFinite(grossWeightGrams)
-    && (!config || (
+  const rawWeight = payload.grossWeightGrams;
+  const grossWeightGrams = typeof rawWeight === 'number' || (typeof rawWeight === 'string' && rawWeight.trim())
+    ? Number(rawWeight)
+    : NaN;
+  const configuredLimit = config
+    ? config.tareWeightGrams + config.maxCapacityUnits * config.itemMassGrams * 1.1
+    : Infinity;
+  const maxGrossWeight = config?.demoRackIndex
+    ? Math.min(configuredLimit, WOKWI_FULL_SCALE_GRAMS) + WOKWI_WEIGHT_TOLERANCE_GRAMS
+    : configuredLimit;
+  const weightInRange = Number.isFinite(grossWeightGrams) && (!config || (
       grossWeightGrams >= config.tareWeightGrams - Math.max(5, config.itemMassGrams)
-      && grossWeightGrams <= config.tareWeightGrams + config.maxCapacityUnits * config.itemMassGrams * 1.1
+      && grossWeightGrams <= maxGrossWeight
     ));
+  const sensorValid = payload.sensorValid !== false && (Boolean(legacy) || weightInRange);
   let alertMessage = null;
   let restockMessage = null;
   let restockStateMessage = null;
@@ -151,8 +279,13 @@ function processTelemetry(currentStore, topic, payload, timestamp = new Date().t
     id: trayId,
     online: true,
     source: payload.source === 'simulation' ? 'simulation' : 'real',
+    inputSource: payload.inputSource || 'inventory_mqtt',
     updatedAt: timestamp,
+    telemetryAt: timestamp,
     sensorValid,
+    stable: sensorValid && payload.stable !== false,
+    ...(config?.configVersion && { configVersion: config.configVersion }),
+    ...(legacy?.heartbeat && { legacyHeartbeat: legacy.heartbeat }),
   };
 
   if (!sensorValid) {
@@ -161,9 +294,11 @@ function processTelemetry(currentStore, topic, payload, timestamp = new Date().t
       const alert = appendAlert(store, trayId, 'sensor_error', 'Cảm biến cân lỗi hoặc dữ liệu không hợp lệ.', timestamp);
       alertMessage = { topic: `inventory/${trayId}/alert`, payload: alert };
     }
+  } else if (!next.stable) {
+    next.health = 'stabilizing';
   } else if (config) {
-    const inventory = calculateInventory({
-      grossWeightGrams: Number(payload.grossWeightGrams),
+    const inventory = legacy?.inventory || calculateInventory({
+      grossWeightGrams,
       tareWeightGrams: config.tareWeightGrams,
       itemMassGrams: config.itemMassGrams,
       maxCapacityUnits: config.maxCapacityUnits,
@@ -180,6 +315,7 @@ function processTelemetry(currentStore, topic, payload, timestamp = new Date().t
       ...inventory,
       sku: config.sku,
       name: config.name,
+      maxCapacityUnits: config.maxCapacityUnits,
       health: 'online',
       isLowStock: transition.isLowStock,
       episode: transition.episode,
@@ -212,6 +348,11 @@ function processTelemetry(currentStore, topic, payload, timestamp = new Date().t
     } else if (transition.event === 'recovered') {
       const alert = appendAlert(store, trayId, 'recovered', `Tồn kho đã phục hồi lên ${inventory.stockPercent.toFixed(1)}%.`, timestamp);
       alertMessage = { topic: `inventory/${trayId}/alert`, payload: alert };
+      const orderId = `restock-${trayId}-${transition.episode}`;
+      const order = store.orders.find(item => item.id === orderId);
+      if (order && ['pending', 'acknowledged'].includes(order.status)) {
+        restockStateMessage = updateOrderStatus(store, orderId, 'fulfilled', timestamp).stateMessage;
+      }
     }
   } else {
     next.health = 'unconfigured';
@@ -231,6 +372,114 @@ function processTelemetry(currentStore, topic, payload, timestamp = new Date().t
   };
 }
 
+function getWokwiStatus(store, now = Date.now()) {
+  const lastSeenAt = store.wokwi?.lastSeenAt;
+  const age = now - Date.parse(lastSeenAt);
+  return {
+    connected: store.wokwi?.connected === true && age >= 0 && age < WOKWI_PRESENCE_TIMEOUT_MS,
+    ...(lastSeenAt && { lastSeenAt }),
+  };
+}
+
+function processSecondaryMqtt(currentStore, topic, payload, retained, timestamp = new Date().toISOString()) {
+  const store = ensureStore(currentStore);
+  const ignored = { store };
+  if (topic === WOKWI_PREFIX + 'telemetry') {
+    const trayId = payload?.trayId ?? payload?.deviceId;
+    if (retained || payload?.deviceId !== DEFAULT_TRAY_ID || payload.source !== 'simulation'
+      || !store.configs[trayId]?.demoRackIndex || store.configs[trayId].active === false) return ignored;
+    const { inputSource } = payload;
+    if (!['wokwi_hx711', 'wokwi_web', 'wokwi_test', undefined].includes(inputSource)) return ignored;
+    if (inputSource === 'wokwi_hx711' || inputSource === 'wokwi_web') {
+      store.wokwi = { connected: true, lastSeenAt: timestamp };
+    }
+    return processTelemetry(store, `inventory/${trayId}/telemetry`, {
+      ...payload,
+      inputSource: inputSource || 'wokwi_mqtt',
+    }, timestamp);
+  }
+  if (topic === WOKWI_PREFIX + 'status') {
+    if (payload?.deviceId !== DEFAULT_TRAY_ID || typeof payload.online !== 'boolean'
+      || (retained && payload.online)) return ignored;
+    return updateWokwiPresence(store, payload.online, timestamp);
+  }
+  const legacyTopic = `inventory/${LEGACY_TRAY_ID}`;
+  const previous = store.trays[LEGACY_TRAY_ID];
+  if (topic === LEGACY_PREFIX + 'availability') {
+    const status = String(payload).trim();
+    if (!['online', 'offline'].includes(status) || (retained && status === 'online')) return ignored;
+    if (status === 'offline' && previous?.online && previous.telemetryAt
+      && Date.parse(timestamp) - Date.parse(previous.telemetryAt) < 30_000) return ignored;
+    return processDeviceStatus(store, legacyTopic + '/status', { online: status === 'online' }, timestamp);
+  }
+  if (topic !== LEGACY_PREFIX + 'telemetry' || retained || payload?.tray_id !== LEGACY_TRAY_ID
+    || typeof payload.stable !== 'boolean' || typeof payload.valid !== 'boolean') return ignored;
+
+  let heartbeat;
+  if (typeof payload.boot_id === 'string' && Number.isFinite(payload.uptime_ms) && payload.uptime_ms >= 0) {
+    heartbeat = { boot: payload.boot_id, uptime: payload.uptime_ms };
+    if (previous?.legacyHeartbeat?.boot === heartbeat.boot
+      && previous.legacyHeartbeat.uptime >= heartbeat.uptime) return ignored;
+  }
+  const { mass_g: mass, quantity, standard_qty: capacity, percent, threshold_pct: threshold } = payload;
+  const normalized = {
+    source: 'simulation',
+    inputSource: payload.inputSource === 'legacy_test' ? 'legacy_test' : 'legacy_mqtt',
+    sensorValid: payload.valid || !payload.stable,
+    stable: payload.stable,
+  };
+  if (!payload.valid || !payload.stable) {
+    return processTelemetry(store, legacyTopic + '/telemetry', normalized, timestamp, { heartbeat });
+  }
+  if (!Number.isFinite(mass) || mass < 0 || !Number.isInteger(capacity) || capacity <= 0
+    || !Number.isInteger(quantity) || quantity < 0 || quantity > capacity
+    || !Number.isFinite(percent) || percent < 0 || percent > 100
+    || threshold !== LOW_STOCK_PERCENT) return ignored;
+  const item = typeof payload.item === 'string' && payload.item.trim() ? payload.item : LEGACY_TRAY_ID;
+  return processTelemetry(store, legacyTopic + '/telemetry', normalized, timestamp, {
+    heartbeat,
+    config: { name: item, sku: item, maxCapacityUnits: capacity, lowThresholdPercent: threshold, recoveryThresholdPercent: threshold },
+    inventory: { netWeightGrams: mass, quantity, stockPercent: percent },
+  });
+}
+
+function updateWokwiPresence(store, online, timestamp, lastSeenAt = timestamp) {
+  store.wokwi = { connected: online, lastSeenAt };
+  const configs = Object.values(store.configs).filter(config => {
+    if (!isDemoTrayId(config.id) || config.active === false) return false;
+    const tray = store.trays[config.id];
+    return (!tray?.inputSource || tray.inputSource.startsWith('wokwi_'))
+      && (online || tray?.online === true);
+  });
+  const results = configs.map(config =>
+    processDeviceStatus(store, `inventory/${config.id}/status`, { online }, timestamp));
+  return {
+    store,
+    stateMessages: results.map(item => item.stateMessage),
+    alertMessages: results.map(item => item.alertMessage).filter(Boolean),
+  };
+}
+
+function expirePresence(currentStore, timestamp = new Date().toISOString()) {
+  const store = ensureStore(currentStore);
+  const wokwi = store.wokwi?.connected === true && !getWokwiStatus(store, Date.parse(timestamp)).connected
+    ? updateWokwiPresence(store, false, timestamp, store.wokwi.lastSeenAt)
+    : { stateMessages: [], alertMessages: [] };
+  const legacy = expireLegacyPresence(store, timestamp);
+  return {
+    store,
+    stateMessages: [...wokwi.stateMessages, legacy.stateMessage].filter(Boolean),
+    alertMessages: [...wokwi.alertMessages, legacy.alertMessage].filter(Boolean),
+  };
+}
+
+function expireLegacyPresence(store, timestamp = new Date().toISOString()) {
+  const previous = store.trays[LEGACY_TRAY_ID];
+  const lastSeen = previous?.telemetryAt || previous?.updatedAt;
+  if (!previous?.online || Date.parse(timestamp) - Date.parse(lastSeen) < 30_000) return { store };
+  return processDeviceStatus(store, `inventory/${LEGACY_TRAY_ID}/status`, { online: false }, timestamp);
+}
+
 function processDeviceStatus(currentStore, topic, payload, timestamp = new Date().toISOString()) {
   const store = ensureStore(currentStore);
   const match = /^inventory\/([^/]+)\/status$/.exec(topic || '');
@@ -239,12 +488,15 @@ function processDeviceStatus(currentStore, topic, payload, timestamp = new Date(
   }
 
   const trayId = match[1];
+  if (trayId.startsWith('tray-demo-') && !isDemoTrayId(trayId)) {
+    return { store, stateMessage: null, alertMessage: null };
+  }
   const previous = store.trays[trayId] || { id: trayId, online: true, isLowStock: false, episode: 0 };
   const next = {
     ...previous,
     online: payload.online,
     health: payload.online
-      ? previous.sensorValid === false ? 'sensor_error' : previous.health === 'config_error' ? 'config_error' : 'online'
+      ? previous.sensorValid === false ? 'sensor_error' : previous.stable === false ? 'stabilizing' : 'online'
       : 'offline',
     updatedAt: timestamp,
   };
@@ -271,21 +523,32 @@ function processDeviceStatus(currentStore, topic, payload, timestamp = new Date(
 
 function processConfigAck(currentStore, topic, payload, timestamp = new Date().toISOString()) {
   const store = ensureStore(currentStore);
-  const match = /^inventory\/([^/]+)\/config\/ack$/.exec(topic || '');
-  if (!match || !payload || typeof payload.applied !== 'boolean') {
+  const local = /^inventory\/([^/]+)\/config\/ack$/.exec(topic || '');
+  const wokwi = topic === 'rack30/wokwi/a6c13d8e/config/ack';
+  const trayId = wokwi ? payload?.trayId ?? DEFAULT_TRAY_ID : local?.[1];
+  const config = store.configs[trayId];
+  if (!isDemoTrayId(trayId) || !config || !payload || typeof payload.applied !== 'boolean'
+    || (wokwi && !config.demoRackIndex)
+    || (payload.deviceId !== undefined && payload.deviceId !== (wokwi ? DEFAULT_TRAY_ID : trayId))
+    || payload.configVersion !== config.configVersion) {
     return { store, stateMessage: null, alertMessage: null };
   }
 
-  const trayId = match[1];
-  const previous = store.trays[trayId] || { id: trayId, online: false, isLowStock: false, episode: 0 };
+  const previous = store.trays[trayId] || { id: trayId, online: false, health: 'awaiting_data', isLowStock: false, episode: 0 };
+  const ackKey = wokwi ? 'lastWokwiConfigAck' : 'lastConfigAck';
+  const lastAck = previous[ackKey];
+  const source = wokwi || payload.source === 'simulation' ? 'simulation' : undefined;
+  if (lastAck?.configVersion === payload.configVersion && lastAck.applied === payload.applied
+    && lastAck.source === source) {
+    return { store, stateMessage: null, alertMessage: null };
+  }
   const next = {
     ...previous,
-    health: payload.applied
-      ? previous.sensorValid === false ? 'sensor_error' : previous.online ? 'online' : previous.health || 'awaiting_data'
-      : 'config_error',
-    lastConfigAck: {
-      configVersion: payload.configVersion ?? null,
+    configVersion: config.configVersion,
+    [ackKey]: {
+      configVersion: payload.configVersion,
       applied: payload.applied,
+      ...(source && { source }),
       message: String(payload.message || ''),
       updatedAt: timestamp,
     },
@@ -297,7 +560,7 @@ function processConfigAck(currentStore, topic, payload, timestamp = new Date().t
       store,
       trayId,
       'config_error',
-      `Thiết bị từ chối cấu hình: ${next.lastConfigAck.message || 'không rõ nguyên nhân'}.`,
+      `${wokwi ? 'Mô phỏng Wokwi' : 'Thiết bị'} từ chối cấu hình: ${next[ackKey].message || 'không rõ nguyên nhân'}.`,
       timestamp,
     );
     alertMessage = { topic: `inventory/${trayId}/alert`, payload: alert };
@@ -315,14 +578,15 @@ function createSimulationPayload(currentStore, input = {}) {
   const store = ensureStore(currentStore);
   const trayId = input.trayId || DEFAULT_TRAY_ID;
   const config = store.configs[trayId];
-  if (!config) {
-    throw new RangeError(`Unknown tray: ${trayId}`);
+  if (!isDemoTrayId(trayId) || !config || config.active === false) {
+    throw new RangeError(`Unknown or inactive tray: ${trayId}`);
   }
   if (input.sensorValid === false) {
     return {
       trayId,
       telemetry: {
         source: 'simulation',
+        inputSource: 'web',
         sensorValid: false,
       },
       status: { online: input.online !== false, source: 'simulation' },
@@ -338,7 +602,9 @@ function createSimulationPayload(currentStore, input = {}) {
     trayId,
     telemetry: {
       source: 'simulation',
+      inputSource: 'web',
       sensorValid: true,
+      stable: input.stable !== false,
       grossWeightGrams: config.tareWeightGrams
         + config.maxCapacityUnits * config.itemMassGrams * stockPercent / 100,
     },
@@ -346,49 +612,28 @@ function createSimulationPayload(currentStore, input = {}) {
   };
 }
 
-function normalizeWokwiUplink(currentStore, topic, payload, retained, timestamp = new Date().toISOString()) {
-  const store = ensureStore(currentStore);
-  if (!topic?.startsWith(WOKWI_TOPIC_PREFIX) || payload?.deviceId !== DEFAULT_TRAY_ID
-      || payload.source !== 'simulation') {
-    return { store, message: null };
-  }
-
-  const suffix = topic.slice(WOKWI_TOPIC_PREFIX.length);
-  if (suffix === 'status') {
-    if (typeof payload.online !== 'boolean' || (retained && payload.online)) {
-      return { store, message: null };
-    }
-    store.wokwi = { connected: payload.online, lastSeenAt: timestamp };
-  } else {
-    if (retained || (suffix !== 'telemetry' && suffix !== 'config/ack')
-        || (suffix === 'telemetry' && typeof payload.sensorValid !== 'boolean')
-        || (suffix === 'config/ack' && typeof payload.applied !== 'boolean')) {
-      return { store, message: null };
-    }
-    store.wokwi = { connected: true, lastSeenAt: timestamp };
-  }
-
+function createWokwiConfigMessage(config) {
   return {
-    store,
-    message: {
-      topic: `inventory/${DEFAULT_TRAY_ID}/${suffix}`,
-      payload,
-      qos: 1,
-      retain: suffix === 'status',
-    },
+    topic: WOKWI_PREFIX + `config/${config.id}/set`,
+    payload: { schema: '1', ...config },
+    qos: 1,
+    retain: true,
   };
 }
 
 function updateTrayConfig(currentStore, trayId, input) {
-  if (trayId !== DEFAULT_TRAY_ID) throw new RangeError('Cấu hình này chỉ dùng khay tray-demo');
   const store = ensureStore(currentStore);
-  const previous = store.configs[trayId] || { id: trayId };
+  if (!isDemoTrayId(trayId)) throw new RangeError(`Unknown tray: ${trayId}`);
+  const previous = store.configs[trayId];
   const config = {
     ...previous,
     ...input,
     id: trayId,
     configVersion: (Number(previous.configVersion) || 0) + 1,
   };
+  if (config.active !== undefined && typeof config.active !== 'boolean') {
+    throw new TypeError('active must be a boolean');
+  }
   const numericFields = [
     'itemMassGrams',
     'maxCapacityUnits',
@@ -406,16 +651,41 @@ function updateTrayConfig(currentStore, trayId, input) {
     || !Number.isInteger(config.maxCapacityUnits) || config.tareWeightGrams < 0) {
     throw new RangeError('Item mass/capacity must be positive and tare weight cannot be negative');
   }
-  if (config.lowThresholdPercent < 0
-    || config.recoveryThresholdPercent <= config.lowThresholdPercent
+  if (config.demoRackIndex
+    && config.tareWeightGrams + config.maxCapacityUnits * config.itemMassGrams > WOKWI_FULL_SCALE_GRAMS + WOKWI_WEIGHT_TOLERANCE_GRAMS) {
+    throw new RangeError('Tổng khối lượng linh kiện và khay không được vượt quá 5 kg');
+  }
+  if (config.lowThresholdPercent < 0 || config.lowThresholdPercent >= 100
+    || config.recoveryThresholdPercent < config.lowThresholdPercent
     || config.recoveryThresholdPercent > 100) {
-    throw new RangeError('Recovery threshold must be above low threshold and at most 100%');
+    throw new RangeError('Recovery threshold must be at least the low threshold and at most 100%');
   }
   if (!config.sku || !config.name) {
     throw new TypeError('Tray name and SKU are required');
   }
   store.configs[trayId] = config;
-  return { store, config };
+  if (previous.active !== config.active) updateTrayRuntimeForActivation(store, trayId);
+  const state = {
+    ...(store.trays[trayId] || { id: trayId, online: false, health: 'awaiting_data', isLowStock: false, episode: 0 }),
+    configVersion: config.configVersion,
+  };
+  store.trays[trayId] = state;
+  return {
+    store,
+    config,
+    stateMessage: { topic: `inventory/${trayId}/state`, payload: state, retain: true },
+  };
+}
+
+function acknowledgeRestock(currentStore, topic, payload, retained, timestamp = new Date().toISOString()) {
+  const store = ensureStore(currentStore);
+  const trayId = /^inventory\/([^/]+)\/restock\/ack$/.exec(topic || '')?.[1];
+  if (retained || !isDemoTrayId(trayId) || store.configs[trayId]?.active === false
+    || typeof payload?.orderId !== 'string') return { store };
+
+  const latest = store.orders.find(order => order.trayId === trayId);
+  if (latest?.id !== payload.orderId || latest.status !== 'pending') return { store };
+  return updateOrderStatus(store, latest.id, 'acknowledged', timestamp);
 }
 
 function updateOrderStatus(currentStore, orderId, status, timestamp = new Date().toISOString()) {
@@ -446,13 +716,21 @@ module.exports = {
   LOW_STOCK_PERCENT,
   RECOVERY_PERCENT,
   createInitialStore,
+  isDemoTrayId,
+  migrateDemoRack,
+  configureDemoRack,
   calculateInventory,
   transitionStockAlert,
   processTelemetry,
+  getWokwiStatus,
+  processSecondaryMqtt,
+  expireLegacyPresence,
+  expirePresence,
   processDeviceStatus,
   processConfigAck,
+  createWokwiConfigMessage,
   createSimulationPayload,
   updateTrayConfig,
-  normalizeWokwiUplink,
+  acknowledgeRestock,
   updateOrderStatus,
 };

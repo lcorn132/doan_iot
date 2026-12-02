@@ -2,60 +2,384 @@ default_config:
 
 mqtt:
   sensor:
+    - name: "Kệ M3 - Nguồn bản tin"
+      unique_id: inventory_tray_demo_input_source
+      default_entity_id: sensor.inventory_tray_demo_input_source
+      state_topic: "inventory/tray-demo-01/state"
+      value_template: >-
+        {{ {'wokwi_hx711': 'HX711 trong Wokwi', 'wokwi_web': 'Tải từ web qua ESP32 Wokwi',
+            'wokwi_test': 'Bản tin kiểm thử Wokwi', 'wokwi_mqtt': 'MQTT Wokwi',
+            'web': 'Mô phỏng web', 'inventory_mqtt': 'MQTT thiết bị'}
+           .get(value_json.inputSource | default(''), 'Chưa xác định') }}
+    - name: "Kệ M3 - Cập nhật gần nhất"
+      unique_id: inventory_tray_demo_telemetry_at
+      default_entity_id: sensor.inventory_tray_demo_telemetry_at
+      state_topic: "inventory/tray-demo-01/state"
+      value_template: &telemetry_at "{{ value_json.telemetryAt | default(none) }}"
+      device_class: timestamp
     - name: "Kệ M3 - Tồn kho"
       unique_id: inventory_tray_demo_stock_percent
       default_entity_id: sensor.inventory_tray_demo_stock_percent
-      state_topic: "inventory/tray-demo/state"
-      value_template: "{{ value_json.stockPercent | round(1) }}"
+      state_topic: "inventory/tray-demo-01/state"
+      value_template: "{{ value_json.stockPercent | round(1) if value_json.stockPercent is number else none }}"
       unit_of_measurement: "%"
       icon: mdi:package-variant
     - name: "Kệ M3 - Số lượng ước tính"
       unique_id: inventory_tray_demo_quantity
       default_entity_id: sensor.inventory_tray_demo_quantity
-      state_topic: "inventory/tray-demo/state"
-      value_template: "{{ value_json.quantity }}"
+      state_topic: "inventory/tray-demo-01/state"
+      value_template: "{{ value_json.quantity | default(none) }}"
       unit_of_measurement: "chiếc"
       icon: mdi:counter
     - name: "Kệ M3 - Khối lượng tịnh"
       unique_id: inventory_tray_demo_net_weight
       default_entity_id: sensor.inventory_tray_demo_net_weight
-      state_topic: "inventory/tray-demo/state"
-      value_template: "{{ value_json.netWeightGrams | round(1) }}"
+      state_topic: "inventory/tray-demo-01/state"
+      value_template: "{{ value_json.netWeightGrams | round(1) if value_json.netWeightGrams is number else none }}"
       unit_of_measurement: "g"
       icon: mdi:weight-gram
     - name: "Kệ M3 - Trạng thái cấu hình"
       unique_id: inventory_tray_demo_config_ack
       default_entity_id: sensor.inventory_tray_demo_config_ack
-      state_topic: "inventory/tray-demo/state"
+      state_topic: "inventory/tray-demo-01/state"
       value_template: >-
-        {{ 'Đã áp dụng v' ~ value_json.lastConfigAck.configVersion
-           if value_json.lastConfigAck and value_json.lastConfigAck.applied
-           else 'Chưa có xác nhận' }}
+        {% set ack = value_json.lastConfigAck | default(none) %}
+        {% set version = value_json.configVersion | default(none) %}
+        {% if version is none %}Chưa gửi cấu hình
+        {% elif not ack or ack.configVersion != version %}Chờ xác nhận v{{ version }}
+        {% elif ack.applied %}Đã áp dụng v{{ version }}{{ ' (mô phỏng)' if ack.source | default('') == 'simulation' else '' }}
+        {% else %}Từ chối v{{ version }}
+        {% endif %}
       icon: mdi:check-network-outline
+    - name: "Kệ M3 - Xác nhận cấu hình Wokwi"
+      unique_id: inventory_tray_demo_wokwi_config_ack
+      default_entity_id: sensor.inventory_tray_demo_wokwi_config_ack
+      state_topic: "inventory/tray-demo-01/state"
+      value_template: &wokwi_config_ack >-
+        {% set ack = value_json.lastWokwiConfigAck | default(none) %}
+        {% set version = value_json.configVersion | default(none) %}
+        {% if not ack %}Chưa có xác nhận Wokwi
+        {% elif ack.configVersion != version %}Chờ xác nhận v{{ version }}
+        {% elif ack.applied %}Đã áp dụng v{{ version }}
+        {% else %}Từ chối v{{ version }}
+        {% endif %}
+      icon: mdi:check-network-outline
+    - name: "Kệ M3 - Trạng thái cân"
+      unique_id: inventory_tray_demo_weight_status
+      default_entity_id: sensor.inventory_tray_demo_weight_status
+      state_topic: "inventory/tray-demo-01/state"
+      value_template: >-
+        {% if value_json.health | default('') == 'awaiting_data' %}Chờ dữ liệu
+        {% elif not value_json.online %}Ngoại tuyến
+        {% elif value_json.sensorValid is false %}Lỗi cảm biến
+        {% elif value_json.stable is false %}Chờ cân ổn định
+        {% elif value_json.sensorValid is true %}Ổn định
+        {% else %}Chờ dữ liệu
+        {% endif %}
+      icon: mdi:scale
     - name: "Kệ M3 - Đầu ra LED"
       unique_id: inventory_tray_demo_led_state
       default_entity_id: sensor.inventory_tray_demo_led_state
-      state_topic: "inventory/tray-demo/state"
+      state_topic: "inventory/tray-demo-01/state"
       value_template: "{{ value_json.actuatorLed | default('off') }}"
       icon: mdi:led-on
     - name: "Kệ M3 - Trạng thái nhập hàng"
       unique_id: inventory_tray_demo_restock_status
       default_entity_id: sensor.inventory_tray_demo_restock_status
-      state_topic: "inventory/tray-demo/restock/state"
-      value_template: "{{ value_json.status | default('chưa có yêu cầu') }}"
+      state_topic: "inventory/tray-demo-01/restock/state"
+      value_template: &restock_status >-
+        {{ {'pending': 'Chờ xác nhận', 'acknowledged': 'Đã xác nhận',
+            'fulfilled': 'Đã bổ sung', 'cancelled': 'Đã hủy'}
+           .get(value_json.status | default(''), 'Chưa có yêu cầu') }}
+      json_attributes_topic: "inventory/tray-demo-01/restock/state"
+      json_attributes_template: &restock_attributes >-
+        {{ {'order_id': value_json.id | default(none), 'tray_id': value_json.trayId} | to_json }}
       icon: mdi:clipboard-check-outline
     - name: "Kệ M3 - Số lượng cần nhập"
       unique_id: inventory_tray_demo_restock_quantity
       default_entity_id: sensor.inventory_tray_demo_restock_quantity
-      state_topic: "inventory/tray-demo/restock/state"
+      state_topic: "inventory/tray-demo-01/restock/state"
       value_template: "{{ value_json.quantityToOrder | default(0) }}"
       unit_of_measurement: "chiếc"
       icon: mdi:package-down
+    - name: "Khay 02 - Tồn kho"
+      unique_id: inventory_tray_demo_02_stock_percent
+      default_entity_id: sensor.inventory_tray_demo_02_stock_percent
+      state_topic: "inventory/tray-demo-02/state"
+      value_template: "{{ value_json.stockPercent | round(1) if value_json.stockPercent is number else none }}"
+      unit_of_measurement: "%"
+      icon: mdi:package-variant
+    - name: "Khay 02 - Số lượng ước tính"
+      unique_id: inventory_tray_demo_02_quantity
+      default_entity_id: sensor.inventory_tray_demo_02_quantity
+      state_topic: "inventory/tray-demo-02/state"
+      value_template: "{{ value_json.quantity if value_json.quantity is number else none }}"
+      unit_of_measurement: "chiếc"
+      icon: mdi:counter
+    - name: "Khay 02 - Khối lượng tịnh"
+      unique_id: inventory_tray_demo_02_net_weight
+      default_entity_id: sensor.inventory_tray_demo_02_net_weight
+      state_topic: "inventory/tray-demo-02/state"
+      value_template: "{{ value_json.netWeightGrams | round(1) if value_json.netWeightGrams is number else none }}"
+      unit_of_measurement: "g"
+      icon: mdi:weight-gram
+    - name: "Khay 02 - Nguồn dữ liệu"
+      unique_id: inventory_tray_demo_02_source
+      default_entity_id: sensor.inventory_tray_demo_02_source
+      state_topic: "inventory/tray-demo-02/state"
+      value_template: >-
+        {{ {'wokwi_hx711': 'HX711 trong Wokwi', 'wokwi_web': 'Tải từ web qua ESP32 Wokwi', 'wokwi_mqtt': 'MQTT Wokwi', 'wokwi_test': 'Bản tin kiểm thử Wokwi', 'web': 'Mô phỏng web', 'inventory_mqtt': 'MQTT thiết bị'}
+           .get(value_json.inputSource | default(''), 'Chưa xác định') }}
+      icon: mdi:access-point
+    - name: "Khay 02 - Cập nhật gần nhất"
+      unique_id: inventory_tray_demo_02_telemetry_at
+      default_entity_id: sensor.inventory_tray_demo_02_telemetry_at
+      state_topic: "inventory/tray-demo-02/state"
+      value_template: *telemetry_at
+      device_class: timestamp
+    - name: "Khay 02 - Xác nhận cấu hình Wokwi"
+      unique_id: inventory_tray_demo_02_wokwi_config_ack
+      default_entity_id: sensor.inventory_tray_demo_02_wokwi_config_ack
+      state_topic: "inventory/tray-demo-02/state"
+      value_template: *wokwi_config_ack
+      icon: mdi:check-network-outline
+    - name: "Khay 03 - Tồn kho"
+      unique_id: inventory_tray_demo_03_stock_percent
+      default_entity_id: sensor.inventory_tray_demo_03_stock_percent
+      state_topic: "inventory/tray-demo-03/state"
+      value_template: "{{ value_json.stockPercent | round(1) if value_json.stockPercent is number else none }}"
+      unit_of_measurement: "%"
+      icon: mdi:package-variant
+    - name: "Khay 03 - Số lượng ước tính"
+      unique_id: inventory_tray_demo_03_quantity
+      default_entity_id: sensor.inventory_tray_demo_03_quantity
+      state_topic: "inventory/tray-demo-03/state"
+      value_template: "{{ value_json.quantity if value_json.quantity is number else none }}"
+      unit_of_measurement: "chiếc"
+      icon: mdi:counter
+    - name: "Khay 03 - Khối lượng tịnh"
+      unique_id: inventory_tray_demo_03_net_weight
+      default_entity_id: sensor.inventory_tray_demo_03_net_weight
+      state_topic: "inventory/tray-demo-03/state"
+      value_template: "{{ value_json.netWeightGrams | round(1) if value_json.netWeightGrams is number else none }}"
+      unit_of_measurement: "g"
+      icon: mdi:weight-gram
+    - name: "Khay 03 - Nguồn dữ liệu"
+      unique_id: inventory_tray_demo_03_source
+      default_entity_id: sensor.inventory_tray_demo_03_source
+      state_topic: "inventory/tray-demo-03/state"
+      value_template: >-
+        {{ {'wokwi_hx711': 'HX711 trong Wokwi', 'wokwi_web': 'Tải từ web qua ESP32 Wokwi', 'wokwi_mqtt': 'MQTT Wokwi', 'wokwi_test': 'Bản tin kiểm thử Wokwi', 'web': 'Mô phỏng web', 'inventory_mqtt': 'MQTT thiết bị'}
+           .get(value_json.inputSource | default(''), 'Chưa xác định') }}
+      icon: mdi:access-point
+    - name: "Khay 03 - Cập nhật gần nhất"
+      unique_id: inventory_tray_demo_03_telemetry_at
+      default_entity_id: sensor.inventory_tray_demo_03_telemetry_at
+      state_topic: "inventory/tray-demo-03/state"
+      value_template: *telemetry_at
+      device_class: timestamp
+    - name: "Khay 03 - Xác nhận cấu hình Wokwi"
+      unique_id: inventory_tray_demo_03_wokwi_config_ack
+      default_entity_id: sensor.inventory_tray_demo_03_wokwi_config_ack
+      state_topic: "inventory/tray-demo-03/state"
+      value_template: *wokwi_config_ack
+      icon: mdi:check-network-outline
+    - name: "Khay 04 - Tồn kho"
+      unique_id: inventory_tray_demo_04_stock_percent
+      default_entity_id: sensor.inventory_tray_demo_04_stock_percent
+      state_topic: "inventory/tray-demo-04/state"
+      value_template: "{{ value_json.stockPercent | round(1) if value_json.stockPercent is number else none }}"
+      unit_of_measurement: "%"
+      icon: mdi:package-variant
+    - name: "Khay 04 - Số lượng ước tính"
+      unique_id: inventory_tray_demo_04_quantity
+      default_entity_id: sensor.inventory_tray_demo_04_quantity
+      state_topic: "inventory/tray-demo-04/state"
+      value_template: "{{ value_json.quantity if value_json.quantity is number else none }}"
+      unit_of_measurement: "chiếc"
+      icon: mdi:counter
+    - name: "Khay 04 - Khối lượng tịnh"
+      unique_id: inventory_tray_demo_04_net_weight
+      default_entity_id: sensor.inventory_tray_demo_04_net_weight
+      state_topic: "inventory/tray-demo-04/state"
+      value_template: "{{ value_json.netWeightGrams | round(1) if value_json.netWeightGrams is number else none }}"
+      unit_of_measurement: "g"
+      icon: mdi:weight-gram
+    - name: "Khay 04 - Nguồn dữ liệu"
+      unique_id: inventory_tray_demo_04_source
+      default_entity_id: sensor.inventory_tray_demo_04_source
+      state_topic: "inventory/tray-demo-04/state"
+      value_template: >-
+        {{ {'wokwi_hx711': 'HX711 trong Wokwi', 'wokwi_web': 'Tải từ web qua ESP32 Wokwi', 'wokwi_mqtt': 'MQTT Wokwi', 'wokwi_test': 'Bản tin kiểm thử Wokwi', 'web': 'Mô phỏng web', 'inventory_mqtt': 'MQTT thiết bị'}
+           .get(value_json.inputSource | default(''), 'Chưa xác định') }}
+      icon: mdi:access-point
+    - name: "Khay 04 - Cập nhật gần nhất"
+      unique_id: inventory_tray_demo_04_telemetry_at
+      default_entity_id: sensor.inventory_tray_demo_04_telemetry_at
+      state_topic: "inventory/tray-demo-04/state"
+      value_template: *telemetry_at
+      device_class: timestamp
+    - name: "Khay 04 - Xác nhận cấu hình Wokwi"
+      unique_id: inventory_tray_demo_04_wokwi_config_ack
+      default_entity_id: sensor.inventory_tray_demo_04_wokwi_config_ack
+      state_topic: "inventory/tray-demo-04/state"
+      value_template: *wokwi_config_ack
+      icon: mdi:check-network-outline
+    - name: "Khay 05 - Tồn kho"
+      unique_id: inventory_tray_demo_05_stock_percent
+      default_entity_id: sensor.inventory_tray_demo_05_stock_percent
+      state_topic: "inventory/tray-demo-05/state"
+      value_template: "{{ value_json.stockPercent | round(1) if value_json.stockPercent is number else none }}"
+      unit_of_measurement: "%"
+      icon: mdi:package-variant
+    - name: "Khay 05 - Số lượng ước tính"
+      unique_id: inventory_tray_demo_05_quantity
+      default_entity_id: sensor.inventory_tray_demo_05_quantity
+      state_topic: "inventory/tray-demo-05/state"
+      value_template: "{{ value_json.quantity if value_json.quantity is number else none }}"
+      unit_of_measurement: "chiếc"
+      icon: mdi:counter
+    - name: "Khay 05 - Khối lượng tịnh"
+      unique_id: inventory_tray_demo_05_net_weight
+      default_entity_id: sensor.inventory_tray_demo_05_net_weight
+      state_topic: "inventory/tray-demo-05/state"
+      value_template: "{{ value_json.netWeightGrams | round(1) if value_json.netWeightGrams is number else none }}"
+      unit_of_measurement: "g"
+      icon: mdi:weight-gram
+    - name: "Khay 05 - Nguồn dữ liệu"
+      unique_id: inventory_tray_demo_05_source
+      default_entity_id: sensor.inventory_tray_demo_05_source
+      state_topic: "inventory/tray-demo-05/state"
+      value_template: >-
+        {{ {'wokwi_hx711': 'HX711 trong Wokwi', 'wokwi_web': 'Tải từ web qua ESP32 Wokwi', 'wokwi_mqtt': 'MQTT Wokwi', 'wokwi_test': 'Bản tin kiểm thử Wokwi', 'web': 'Mô phỏng web', 'inventory_mqtt': 'MQTT thiết bị'}
+           .get(value_json.inputSource | default(''), 'Chưa xác định') }}
+      icon: mdi:access-point
+    - name: "Khay 05 - Cập nhật gần nhất"
+      unique_id: inventory_tray_demo_05_telemetry_at
+      default_entity_id: sensor.inventory_tray_demo_05_telemetry_at
+      state_topic: "inventory/tray-demo-05/state"
+      value_template: *telemetry_at
+      device_class: timestamp
+    - name: "Khay 05 - Xác nhận cấu hình Wokwi"
+      unique_id: inventory_tray_demo_05_wokwi_config_ack
+      default_entity_id: sensor.inventory_tray_demo_05_wokwi_config_ack
+      state_topic: "inventory/tray-demo-05/state"
+      value_template: *wokwi_config_ack
+      icon: mdi:check-network-outline
+    - name: "Khay 02 - Trạng thái cân"
+      unique_id: inventory_tray_demo_02_weight_status
+      default_entity_id: sensor.inventory_tray_demo_02_weight_status
+      state_topic: "inventory/tray-demo-02/state"
+      value_template: >-
+        {% if value_json.health | default('') == 'awaiting_data' %}Chờ dữ liệu
+        {% elif not value_json.online %}Ngoại tuyến
+        {% elif value_json.sensorValid is false %}Lỗi cảm biến
+        {% elif value_json.stable is false %}Chờ cân ổn định
+        {% elif value_json.sensorValid is true %}Ổn định
+        {% else %}Chờ dữ liệu
+        {% endif %}
+    - name: "Khay 03 - Trạng thái cân"
+      unique_id: inventory_tray_demo_03_weight_status
+      default_entity_id: sensor.inventory_tray_demo_03_weight_status
+      state_topic: "inventory/tray-demo-03/state"
+      value_template: >-
+        {% if value_json.health | default('') == 'awaiting_data' %}Chờ dữ liệu
+        {% elif not value_json.online %}Ngoại tuyến
+        {% elif value_json.sensorValid is false %}Lỗi cảm biến
+        {% elif value_json.stable is false %}Chờ cân ổn định
+        {% elif value_json.sensorValid is true %}Ổn định
+        {% else %}Chờ dữ liệu
+        {% endif %}
+    - name: "Khay 04 - Trạng thái cân"
+      unique_id: inventory_tray_demo_04_weight_status
+      default_entity_id: sensor.inventory_tray_demo_04_weight_status
+      state_topic: "inventory/tray-demo-04/state"
+      value_template: >-
+        {% if value_json.health | default('') == 'awaiting_data' %}Chờ dữ liệu
+        {% elif not value_json.online %}Ngoại tuyến
+        {% elif value_json.sensorValid is false %}Lỗi cảm biến
+        {% elif value_json.stable is false %}Chờ cân ổn định
+        {% elif value_json.sensorValid is true %}Ổn định
+        {% else %}Chờ dữ liệu
+        {% endif %}
+    - name: "Khay 05 - Trạng thái cân"
+      unique_id: inventory_tray_demo_05_weight_status
+      default_entity_id: sensor.inventory_tray_demo_05_weight_status
+      state_topic: "inventory/tray-demo-05/state"
+      value_template: >-
+        {% if value_json.health | default('') == 'awaiting_data' %}Chờ dữ liệu
+        {% elif not value_json.online %}Ngoại tuyến
+        {% elif value_json.sensorValid is false %}Lỗi cảm biến
+        {% elif value_json.stable is false %}Chờ cân ổn định
+        {% elif value_json.sensorValid is true %}Ổn định
+        {% else %}Chờ dữ liệu
+        {% endif %}
+    - name: "Khay 02 - Trạng thái nhập hàng"
+      unique_id: inventory_tray_demo_02_restock_status
+      default_entity_id: sensor.inventory_tray_demo_02_restock_status
+      state_topic: "inventory/tray-demo-02/restock/state"
+      value_template: *restock_status
+      json_attributes_topic: "inventory/tray-demo-02/restock/state"
+      json_attributes_template: *restock_attributes
+      icon: mdi:clipboard-check-outline
+    - name: "Khay 02 - Số lượng cần nhập"
+      unique_id: inventory_tray_demo_02_restock_quantity
+      default_entity_id: sensor.inventory_tray_demo_02_restock_quantity
+      state_topic: "inventory/tray-demo-02/restock/state"
+      value_template: "{{ value_json.quantityToOrder | default(0) }}"
+      unit_of_measurement: "chiếc"
+      icon: mdi:package-down
+    - name: "Khay 03 - Trạng thái nhập hàng"
+      unique_id: inventory_tray_demo_03_restock_status
+      default_entity_id: sensor.inventory_tray_demo_03_restock_status
+      state_topic: "inventory/tray-demo-03/restock/state"
+      value_template: *restock_status
+      json_attributes_topic: "inventory/tray-demo-03/restock/state"
+      json_attributes_template: *restock_attributes
+      icon: mdi:clipboard-check-outline
+    - name: "Khay 03 - Số lượng cần nhập"
+      unique_id: inventory_tray_demo_03_restock_quantity
+      default_entity_id: sensor.inventory_tray_demo_03_restock_quantity
+      state_topic: "inventory/tray-demo-03/restock/state"
+      value_template: "{{ value_json.quantityToOrder | default(0) }}"
+      unit_of_measurement: "chiếc"
+      icon: mdi:package-down
+    - name: "Khay 04 - Trạng thái nhập hàng"
+      unique_id: inventory_tray_demo_04_restock_status
+      default_entity_id: sensor.inventory_tray_demo_04_restock_status
+      state_topic: "inventory/tray-demo-04/restock/state"
+      value_template: *restock_status
+      json_attributes_topic: "inventory/tray-demo-04/restock/state"
+      json_attributes_template: *restock_attributes
+      icon: mdi:clipboard-check-outline
+    - name: "Khay 04 - Số lượng cần nhập"
+      unique_id: inventory_tray_demo_04_restock_quantity
+      default_entity_id: sensor.inventory_tray_demo_04_restock_quantity
+      state_topic: "inventory/tray-demo-04/restock/state"
+      value_template: "{{ value_json.quantityToOrder | default(0) }}"
+      unit_of_measurement: "chiếc"
+      icon: mdi:package-down
+    - name: "Khay 05 - Trạng thái nhập hàng"
+      unique_id: inventory_tray_demo_05_restock_status
+      default_entity_id: sensor.inventory_tray_demo_05_restock_status
+      state_topic: "inventory/tray-demo-05/restock/state"
+      value_template: *restock_status
+      json_attributes_topic: "inventory/tray-demo-05/restock/state"
+      json_attributes_template: *restock_attributes
+      icon: mdi:clipboard-check-outline
+    - name: "Khay 05 - Số lượng cần nhập"
+      unique_id: inventory_tray_demo_05_restock_quantity
+      default_entity_id: sensor.inventory_tray_demo_05_restock_quantity
+      state_topic: "inventory/tray-demo-05/restock/state"
+      value_template: "{{ value_json.quantityToOrder | default(0) }}"
+      unit_of_measurement: "chiếc"
+      icon: mdi:package-down
+
   binary_sensor:
     - name: "Kệ M3 - Thiết bị online"
       unique_id: inventory_tray_demo_online
       default_entity_id: binary_sensor.inventory_tray_demo_online
-      state_topic: "inventory/tray-demo/state"
+      state_topic: "inventory/tray-demo-01/state"
       value_template: "{{ 'ON' if value_json.online else 'OFF' }}"
       payload_on: "ON"
       payload_off: "OFF"
@@ -63,7 +387,7 @@ mqtt:
     - name: "Kệ M3 - Cần nhập hàng"
       unique_id: inventory_tray_demo_low_stock
       default_entity_id: binary_sensor.inventory_tray_demo_low_stock
-      state_topic: "inventory/tray-demo/state"
+      state_topic: "inventory/tray-demo-01/state"
       value_template: "{{ 'ON' if value_json.isLowStock else 'OFF' }}"
       payload_on: "ON"
       payload_off: "OFF"
@@ -71,11 +395,78 @@ mqtt:
     - name: "Kệ M3 - Cảm biến bất thường"
       unique_id: inventory_tray_demo_sensor_problem
       default_entity_id: binary_sensor.inventory_tray_demo_sensor_problem
-      state_topic: "inventory/tray-demo/state"
+      state_topic: "inventory/tray-demo-01/state"
       value_template: "{{ 'ON' if value_json.health in ['sensor_error', 'config_error', 'offline'] else 'OFF' }}"
       payload_on: "ON"
       payload_off: "OFF"
       device_class: problem
+    - name: "Khay 02 - Thiết bị online"
+      unique_id: inventory_tray_demo_02_online
+      default_entity_id: binary_sensor.inventory_tray_demo_02_online
+      state_topic: "inventory/tray-demo-02/state"
+      value_template: "{{ 'ON' if value_json.online else 'OFF' }}"
+      device_class: connectivity
+    - name: "Khay 02 - Cần nhập hàng"
+      unique_id: inventory_tray_demo_02_low_stock
+      default_entity_id: binary_sensor.inventory_tray_demo_02_low_stock
+      state_topic: "inventory/tray-demo-02/state"
+      value_template: "{{ 'ON' if value_json.isLowStock else 'OFF' }}"
+      device_class: problem
+    - name: "Khay 03 - Thiết bị online"
+      unique_id: inventory_tray_demo_03_online
+      default_entity_id: binary_sensor.inventory_tray_demo_03_online
+      state_topic: "inventory/tray-demo-03/state"
+      value_template: "{{ 'ON' if value_json.online else 'OFF' }}"
+      device_class: connectivity
+    - name: "Khay 03 - Cần nhập hàng"
+      unique_id: inventory_tray_demo_03_low_stock
+      default_entity_id: binary_sensor.inventory_tray_demo_03_low_stock
+      state_topic: "inventory/tray-demo-03/state"
+      value_template: "{{ 'ON' if value_json.isLowStock else 'OFF' }}"
+      device_class: problem
+    - name: "Khay 04 - Thiết bị online"
+      unique_id: inventory_tray_demo_04_online
+      default_entity_id: binary_sensor.inventory_tray_demo_04_online
+      state_topic: "inventory/tray-demo-04/state"
+      value_template: "{{ 'ON' if value_json.online else 'OFF' }}"
+      device_class: connectivity
+    - name: "Khay 04 - Cần nhập hàng"
+      unique_id: inventory_tray_demo_04_low_stock
+      default_entity_id: binary_sensor.inventory_tray_demo_04_low_stock
+      state_topic: "inventory/tray-demo-04/state"
+      value_template: "{{ 'ON' if value_json.isLowStock else 'OFF' }}"
+      device_class: problem
+    - name: "Khay 05 - Thiết bị online"
+      unique_id: inventory_tray_demo_05_online
+      default_entity_id: binary_sensor.inventory_tray_demo_05_online
+      state_topic: "inventory/tray-demo-05/state"
+      value_template: "{{ 'ON' if value_json.online else 'OFF' }}"
+      device_class: connectivity
+    - name: "Khay 05 - Cần nhập hàng"
+      unique_id: inventory_tray_demo_05_low_stock
+      default_entity_id: binary_sensor.inventory_tray_demo_05_low_stock
+      state_topic: "inventory/tray-demo-05/state"
+      value_template: "{{ 'ON' if value_json.isLowStock else 'OFF' }}"
+      device_class: problem
+script:
+  inventory_acknowledge_restock:
+    alias: Xác nhận yêu cầu nhập hàng
+    mode: parallel
+    sequence:
+      - variables:
+          order_id: "{{ state_attr(order_sensor, 'order_id') }}"
+          tray_id: "{{ state_attr(order_sensor, 'tray_id') }}"
+      - condition: template
+        value_template: >-
+          {{ is_state(order_sensor, 'Chờ xác nhận')
+             and order_id is string
+             and tray_id in ['tray-demo-01', 'tray-demo-02', 'tray-demo-03', 'tray-demo-04', 'tray-demo-05'] }}
+      - action: mqtt.publish
+        data:
+          topic: "inventory/{{ tray_id }}/restock/ack"
+          payload: "{{ {'orderId': order_id} | to_json }}"
+          qos: 1
+          retain: false
 
 lovelace:
   dashboards:

@@ -28,14 +28,14 @@ function localSimulationApi() {
           if (req.method === 'GET' && segments.length === 1) {
             if (resource === 'health') return send(200, { ok: true, service: 'local-simulation' })
             if (resource === 'trays') {
-              const trays = Object.values(store.configs).map((config) => ({
+              const trays = Object.values(store.configs).filter((config) => inventory.isDemoTrayId(config.id) && config.active !== false).map((config) => ({
                 ...config,
                 ...(store.trays[config.id] || { id: config.id, online: false, health: 'awaiting_data', isLowStock: false, actuatorLed: 'off' }),
               }))
               return send(200, trays)
             }
-            if (resource === 'orders') return send(200, store.orders)
-            if (resource === 'alerts') return send(200, store.alerts)
+            if (resource === 'orders') return send(200, store.orders.filter(item => inventory.isDemoTrayId(item.trayId)))
+            if (resource === 'alerts') return send(200, store.alerts.filter(item => inventory.isDemoTrayId(item.trayId)))
           }
 
           if (req.method === 'POST' && resource === 'simulation') {
@@ -51,6 +51,13 @@ function localSimulationApi() {
               store = telemetry.store
             }
             return send(202, { accepted: true, trayId: result.trayId, scenario: input.online === false ? 'device_offline' : result.telemetry.sensorValid ? 'telemetry' : 'sensor_error' })
+          }
+
+          if (req.method === 'PUT' && resource === 'demo' && id === 'rack') {
+            const input = await readBody()
+            const result = inventory.configureDemoRack(store, input.trayCount)
+            store = result.store
+            return send(200, { trayCount: result.trayCount, trays: result.configs.filter((config) => config.active) })
           }
 
           if (req.method === 'PUT' && resource === 'trays' && action === 'config') {
@@ -79,7 +86,6 @@ function localSimulationApi() {
   }
 }
 
-// https://vite.dev/config/
 export default defineConfig({
   base: '/app/',
   plugins: [react(), localSimulationApi()],

@@ -1,0 +1,10 @@
+{
+  "mqtt-local": {
+    "user": "${INVENTORY_MQTT_USERNAME}",
+    "password": "${INVENTORY_MQTT_PASSWORD}"
+  },
+  "mqtt-wokwi": {
+    "user": "${WOKWI_MQTT_USERNAME}",
+    "password": "${WOKWI_MQTT_PASSWORD}"
+  }
+}

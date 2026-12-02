@@ -4,35 +4,292 @@ views:
     path: inventory
     icon: mdi:warehouse
     cards:
-      - type: markdown
-        content: |
-          # Kệ linh kiện M3
-          Theo dõi tồn kho và tình trạng kết nối của khay.
-      - type: gauge
-        entity: sensor.inventory_tray_demo_stock_percent
-        name: Mức tồn kho
-        min: 0
-        max: 100
-        severity:
-          green: 40
-          yellow: 15
-          red: 0
+      - type: grid
+        columns: 2
+        square: false
+        cards:
+          - type: gauge
+            entity: sensor.inventory_tray_demo_stock_percent
+            name: Khay 01
+            min: 0
+            max: 100
+          - type: gauge
+            entity: sensor.inventory_tray_demo_02_stock_percent
+            name: Khay 02
+            min: 0
+            max: 100
+          - type: gauge
+            entity: sensor.inventory_tray_demo_03_stock_percent
+            name: Khay 03
+            min: 0
+            max: 100
+          - type: gauge
+            entity: sensor.inventory_tray_demo_04_stock_percent
+            name: Khay 04
+            min: 0
+            max: 100
+          - type: gauge
+            entity: sensor.inventory_tray_demo_05_stock_percent
+            name: Khay 05
+            min: 0
+            max: 100
+      - type: glance
+        title: Cần nhập hàng
+        columns: 5
+        entities:
+          - entity: binary_sensor.inventory_tray_demo_low_stock
+            name: Khay 01
+          - entity: binary_sensor.inventory_tray_demo_02_low_stock
+            name: Khay 02
+          - entity: binary_sensor.inventory_tray_demo_03_low_stock
+            name: Khay 03
+          - entity: binary_sensor.inventory_tray_demo_04_low_stock
+            name: Khay 04
+          - entity: binary_sensor.inventory_tray_demo_05_low_stock
+            name: Khay 05
+  - title: Trạng thái các khay
+    path: trays
+    icon: mdi:package-variant
+    cards:
       - type: entities
-        title: Trạng thái khay
+        title: Khay 01
         show_header_toggle: false
         entities:
+          - entity: sensor.inventory_tray_demo_stock_percent
           - entity: sensor.inventory_tray_demo_quantity
           - entity: sensor.inventory_tray_demo_net_weight
+          - entity: sensor.inventory_tray_demo_input_source
+          - entity: sensor.inventory_tray_demo_telemetry_at
+          - entity: sensor.inventory_tray_demo_weight_status
+          - entity: sensor.inventory_tray_demo_wokwi_config_ack
           - entity: sensor.inventory_tray_demo_config_ack
           - entity: sensor.inventory_tray_demo_led_state
-          - entity: sensor.inventory_tray_demo_restock_status
-          - entity: sensor.inventory_tray_demo_restock_quantity
           - entity: binary_sensor.inventory_tray_demo_online
           - entity: binary_sensor.inventory_tray_demo_low_stock
           - entity: binary_sensor.inventory_tray_demo_sensor_problem
+      - type: entities
+        title: Khay 02
+        show_header_toggle: false
+        entities:
+          - entity: sensor.inventory_tray_demo_02_stock_percent
+            name: Tồn kho
+          - entity: sensor.inventory_tray_demo_02_quantity
+            name: Số lượng ước tính
+          - entity: sensor.inventory_tray_demo_02_net_weight
+            name: Khối lượng tịnh
+          - entity: sensor.inventory_tray_demo_02_source
+            name: Nguồn dữ liệu
+          - entity: sensor.inventory_tray_demo_02_telemetry_at
+            name: Cập nhật gần nhất
+          - entity: sensor.inventory_tray_demo_02_weight_status
+            name: Trạng thái cân
+          - entity: sensor.inventory_tray_demo_02_wokwi_config_ack
+            name: Xác nhận cấu hình Wokwi
+          - entity: binary_sensor.inventory_tray_demo_02_online
+            name: Thiết bị online
+          - entity: binary_sensor.inventory_tray_demo_02_low_stock
+            name: Cần nhập hàng
+      - type: entities
+        title: Khay 03
+        show_header_toggle: false
+        entities:
+          - entity: sensor.inventory_tray_demo_03_stock_percent
+            name: Tồn kho
+          - entity: sensor.inventory_tray_demo_03_quantity
+            name: Số lượng ước tính
+          - entity: sensor.inventory_tray_demo_03_net_weight
+            name: Khối lượng tịnh
+          - entity: sensor.inventory_tray_demo_03_source
+            name: Nguồn dữ liệu
+          - entity: sensor.inventory_tray_demo_03_telemetry_at
+            name: Cập nhật gần nhất
+          - entity: sensor.inventory_tray_demo_03_weight_status
+            name: Trạng thái cân
+          - entity: sensor.inventory_tray_demo_03_wokwi_config_ack
+            name: Xác nhận cấu hình Wokwi
+          - entity: binary_sensor.inventory_tray_demo_03_online
+            name: Thiết bị online
+          - entity: binary_sensor.inventory_tray_demo_03_low_stock
+            name: Cần nhập hàng
+      - type: entities
+        title: Khay 04
+        show_header_toggle: false
+        entities:
+          - entity: sensor.inventory_tray_demo_04_stock_percent
+            name: Tồn kho
+          - entity: sensor.inventory_tray_demo_04_quantity
+            name: Số lượng ước tính
+          - entity: sensor.inventory_tray_demo_04_net_weight
+            name: Khối lượng tịnh
+          - entity: sensor.inventory_tray_demo_04_source
+            name: Nguồn dữ liệu
+          - entity: sensor.inventory_tray_demo_04_telemetry_at
+            name: Cập nhật gần nhất
+          - entity: sensor.inventory_tray_demo_04_weight_status
+            name: Trạng thái cân
+          - entity: sensor.inventory_tray_demo_04_wokwi_config_ack
+            name: Xác nhận cấu hình Wokwi
+          - entity: binary_sensor.inventory_tray_demo_04_online
+            name: Thiết bị online
+          - entity: binary_sensor.inventory_tray_demo_04_low_stock
+            name: Cần nhập hàng
+      - type: entities
+        title: Khay 05
+        show_header_toggle: false
+        entities:
+          - entity: sensor.inventory_tray_demo_05_stock_percent
+            name: Tồn kho
+          - entity: sensor.inventory_tray_demo_05_quantity
+            name: Số lượng ước tính
+          - entity: sensor.inventory_tray_demo_05_net_weight
+            name: Khối lượng tịnh
+          - entity: sensor.inventory_tray_demo_05_source
+            name: Nguồn dữ liệu
+          - entity: sensor.inventory_tray_demo_05_telemetry_at
+            name: Cập nhật gần nhất
+          - entity: sensor.inventory_tray_demo_05_weight_status
+            name: Trạng thái cân
+          - entity: sensor.inventory_tray_demo_05_wokwi_config_ack
+            name: Xác nhận cấu hình Wokwi
+          - entity: binary_sensor.inventory_tray_demo_05_online
+            name: Thiết bị online
+          - entity: binary_sensor.inventory_tray_demo_05_low_stock
+            name: Cần nhập hàng
       - type: history-graph
         title: Lịch sử tồn kho
         hours_to_show: 24
         entities:
           - entity: sensor.inventory_tray_demo_stock_percent
-          - entity: sensor.inventory_tray_demo_quantity
+            name: Khay 01
+          - entity: sensor.inventory_tray_demo_02_stock_percent
+            name: Khay 02
+          - entity: sensor.inventory_tray_demo_03_stock_percent
+            name: Khay 03
+          - entity: sensor.inventory_tray_demo_04_stock_percent
+            name: Khay 04
+          - entity: sensor.inventory_tray_demo_05_stock_percent
+            name: Khay 05
+  - title: Yêu cầu bổ sung
+    path: restock
+    icon: mdi:clipboard-list-outline
+    cards:
+      - type: vertical-stack
+        cards:
+          - type: entities
+            title: Khay 01
+            show_header_toggle: false
+            entities:
+              - entity: sensor.inventory_tray_demo_restock_status
+                name: Trạng thái
+              - entity: sensor.inventory_tray_demo_restock_quantity
+                name: Số lượng trong yêu cầu
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: sensor.inventory_tray_demo_restock_status
+                state: Chờ xác nhận
+            card:
+              type: button
+              name: Xác nhận yêu cầu
+              icon: mdi:clipboard-check-outline
+              tap_action:
+                action: perform-action
+                perform_action: script.inventory_acknowledge_restock
+                data:
+                  order_sensor: sensor.inventory_tray_demo_restock_status
+      - type: vertical-stack
+        cards:
+          - type: entities
+            title: Khay 02
+            show_header_toggle: false
+            entities:
+              - entity: sensor.inventory_tray_demo_02_restock_status
+                name: Trạng thái
+              - entity: sensor.inventory_tray_demo_02_restock_quantity
+                name: Số lượng trong yêu cầu
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: sensor.inventory_tray_demo_02_restock_status
+                state: Chờ xác nhận
+            card:
+              type: button
+              name: Xác nhận yêu cầu
+              icon: mdi:clipboard-check-outline
+              tap_action:
+                action: perform-action
+                perform_action: script.inventory_acknowledge_restock
+                data:
+                  order_sensor: sensor.inventory_tray_demo_02_restock_status
+      - type: vertical-stack
+        cards:
+          - type: entities
+            title: Khay 03
+            show_header_toggle: false
+            entities:
+              - entity: sensor.inventory_tray_demo_03_restock_status
+                name: Trạng thái
+              - entity: sensor.inventory_tray_demo_03_restock_quantity
+                name: Số lượng trong yêu cầu
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: sensor.inventory_tray_demo_03_restock_status
+                state: Chờ xác nhận
+            card:
+              type: button
+              name: Xác nhận yêu cầu
+              icon: mdi:clipboard-check-outline
+              tap_action:
+                action: perform-action
+                perform_action: script.inventory_acknowledge_restock
+                data:
+                  order_sensor: sensor.inventory_tray_demo_03_restock_status
+      - type: vertical-stack
+        cards:
+          - type: entities
+            title: Khay 04
+            show_header_toggle: false
+            entities:
+              - entity: sensor.inventory_tray_demo_04_restock_status
+                name: Trạng thái
+              - entity: sensor.inventory_tray_demo_04_restock_quantity
+                name: Số lượng trong yêu cầu
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: sensor.inventory_tray_demo_04_restock_status
+                state: Chờ xác nhận
+            card:
+              type: button
+              name: Xác nhận yêu cầu
+              icon: mdi:clipboard-check-outline
+              tap_action:
+                action: perform-action
+                perform_action: script.inventory_acknowledge_restock
+                data:
+                  order_sensor: sensor.inventory_tray_demo_04_restock_status
+      - type: vertical-stack
+        cards:
+          - type: entities
+            title: Khay 05
+            show_header_toggle: false
+            entities:
+              - entity: sensor.inventory_tray_demo_05_restock_status
+                name: Trạng thái
+              - entity: sensor.inventory_tray_demo_05_restock_quantity
+                name: Số lượng trong yêu cầu
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: sensor.inventory_tray_demo_05_restock_status
+                state: Chờ xác nhận
+            card:
+              type: button
+              name: Xác nhận yêu cầu
+              icon: mdi:clipboard-check-outline
+              tap_action:
+                action: perform-action
+                perform_action: script.inventory_acknowledge_restock
+                data:
+                  order_sensor: sensor.inventory_tray_demo_05_restock_status

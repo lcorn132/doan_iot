@@ -1,9 +1,11 @@
+name: nhom10_iot
+
 services:
   mosquitto:
     image: eclipse-mosquitto:2
     restart: unless-stopped
     ports:
-      - "127.0.0.1:1883:1883"
+      - "127.0.0.1:${MQTT_HOST_PORT:-1883}:1883"
     volumes:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - mosquitto_data:/mosquitto/data
@@ -21,17 +23,20 @@ services:
       mosquitto:
         condition: service_healthy
     ports:
-      - "127.0.0.1:1880:1880"
+      - "127.0.0.1:${NODE_RED_HOST_PORT:-1880}:1880"
     volumes:
       - node_red_data:/data
       - ../Middleware/middleware:/opt/inventory:ro
+      - ./mqtt:/Network/mqtt:ro
       - ../Application/web/dist:/data/web:ro
     command: ["--settings", "/opt/inventory/settings.js"]
     environment:
       FLOWS: /opt/inventory/flows.json
       WEB_ROOT: /data/web
+      NODE_RED_BIND_HOST: "0.0.0.0"
       INVENTORY_MQTT_HOST: mosquitto
-      NODE_RED_BIND_HOST: 0.0.0.0
+      WOKWI_BRIDGE_ENABLED: "${WOKWI_BRIDGE_ENABLED:-true}"
+      WOKWI_MQTT_HOST: "${WOKWI_MQTT_HOST:-jf11acf3.ala.asia-southeast1.emqxsl.com}"
       TZ: Asia/Ho_Chi_Minh
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:1880/api/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
@@ -47,7 +52,7 @@ services:
       mosquitto:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8123:8123"
+      - "127.0.0.1:${HA_HOST_PORT:-8123}:8123"
     volumes:
       - home_assistant_config:/config
       - ../Application/homeassistant/configuration.yaml:/config/configuration.yaml:ro

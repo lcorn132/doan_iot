@@ -1,0 +1,12 @@
+connection emqx-k01-source
+address REPLACE_WITH_EMQX_HOST:8883
+remote_clientid REPLACE_WITH_UNIQUE_READER_CLIENT_ID
+remote_username REPLACE_WITH_READ_ONLY_MQTT_USER
+remote_password REPLACE_WITH_MQTT_PASSWORD
+bridge_cafile /etc/ssl/certs/ca-certificates.crt
+bridge_insecure false
+bridge_protocol_version mqttv311
+try_private false
+notifications false
+topic iot/nhom10/K01-K01/telemetry in 1
+topic iot/nhom10/K01-K01/availability in 1

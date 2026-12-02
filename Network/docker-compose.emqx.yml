@@ -1,0 +1,6 @@
+services:
+  mosquitto:
+    volumes:
+      - ./mosquitto/emqx-enabled.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/mosquitto.conf:/mosquitto/base/local.conf:ro
+      - ./mosquitto/bridges.local:/mosquitto/bridges:ro

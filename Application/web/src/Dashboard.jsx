@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Activity, AlertTriangle, ArrowUpRight, Bell, Check, CheckCircle2,
   Clock3, Cpu, Gauge, LayoutDashboard, LoaderCircle, Package, PackageCheck,
@@ -6,13 +6,14 @@ import {
   Wifi, WifiOff, X,
 } from 'lucide-react'
 import CircuitLab from './CircuitLab.jsx'
+import RackSimulator from './RackSimulator.jsx'
 import './dashboard.css'
 
 const PREVIEW_TRAY = {
-  id: 'tray-demo', name: 'Khay linh kiện M3', sku: 'M3-WASHER', online: true,
-  health: 'online', quantity: 128, maxCapacityUnits: 200, stockPercent: 64,
-  netWeightGrams: 320, itemMassGrams: 2.5, tareWeightGrams: 350,
-  lowThresholdPercent: 15, recoveryThresholdPercent: 20, isLowStock: false,
+  id: 'tray-demo-01', name: 'Khay linh kiện M3', sku: 'M3-WASHER', online: true,
+  health: 'online', quantity: 1280, maxCapacityUnits: 2000, stockPercent: 64,
+  netWeightGrams: 3200, itemMassGrams: 2.5, tareWeightGrams: 0,
+  lowThresholdPercent: 15, recoveryThresholdPercent: 15, isLowStock: false,
   actuatorLed: 'off', updatedAt: new Date().toISOString(), source: 'preview',
 }
 
@@ -43,18 +44,29 @@ function tone(percent) {
   return 'healthy'
 }
 
+function configAckLabel(version, ack) {
+  if (!version) return 'Chưa có dữ liệu'
+  if (ack?.configVersion !== version) return `Chờ xác nhận v${version}`
+  const status = ack.applied ? `Đã áp dụng v${version}` : `Từ chối v${version}`
+  return ack.source === 'simulation' ? `${status} (mô phỏng)` : status
+}
+
 export default function Dashboard() {
   const [trays, setTrays] = useState([PREVIEW_TRAY])
   const [orders, setOrders] = useState([])
   const [alerts, setAlerts] = useState([])
   const [apiState, setApiState] = useState('checking')
   const [apiMode, setApiMode] = useState('unknown')
+  const [wokwiConnected, setWokwiConnected] = useState(false)
   const [lastUpdated, setLastUpdated] = useState(null)
   const [view, setView] = useState('overview')
   const [selectedId, setSelectedId] = useState(PREVIEW_TRAY.id)
   const [search, setSearch] = useState('')
-  const [stockInput, setStockInput] = useState(42)
+  const [rackCountInput, setRackCountInput] = useState(1)
+  const [stockInputs, setStockInputs] = useState({})
   const [busy, setBusy] = useState(false)
+  const stockSyncTimeout = useRef({})
+  const rackCountDirty = useRef(false)
   const [notice, setNotice] = useState('')
   const [configOpen, setConfigOpen] = useState(false)
   const [draft, setDraft] = useState(PREVIEW_TRAY)
@@ -62,20 +74,31 @@ export default function Dashboard() {
 
   useEffect(() => {
     let active = true
+    const pendingStockSyncTimeouts = stockSyncTimeout.current
     async function refresh() {
       try {
         const [health, nextTrays, nextOrders, nextAlerts] = await Promise.all([
           api('/api/health'), api('/api/trays'), api('/api/orders'), api('/api/alerts'),
         ])
         if (!active) return
-        setTrays(nextTrays.length ? nextTrays : [PREVIEW_TRAY])
+        const activeTrays = nextTrays
+        setTrays(activeTrays)
+        setStockInputs((current) => ({
+          ...current,
+          ...Object.fromEntries(activeTrays.filter((tray) => tray.stockPercent != null).map((tray) => [tray.id, Number(tray.stockPercent)])),
+        }))
+        if (!rackCountDirty.current) setRackCountInput(activeTrays.filter((tray) => tray.demoRackIndex).length || 1)
         setOrders(nextOrders)
         setAlerts(nextAlerts)
         setApiMode(health.service === 'local-simulation' ? 'local-simulation' : 'integrated')
+        setWokwiConnected(health.wokwi?.connected === true)
         setApiState('online')
         setLastUpdated(new Date())
       } catch {
-        if (active) setApiState('offline')
+        if (active) {
+          setApiState('offline')
+          setWokwiConnected(false)
+        }
       }
     }
     const refreshEvent = () => refresh()
@@ -86,18 +109,20 @@ export default function Dashboard() {
       active = false
       window.clearInterval(poll)
       window.removeEventListener('inventory:refresh', refreshEvent)
+      Object.values(pendingStockSyncTimeouts).forEach(window.clearTimeout)
     }
   }, [])
 
   const selected = trays.find((item) => item.id === selectedId) || trays[0] || PREVIEW_TRAY
-  const lowCount = trays.filter((item) => Number(item.stockPercent) < 15).length
+  const stockInput = Number(stockInputs[selected.id] ?? selected.stockPercent ?? 42)
+  const lowCount = trays.filter((item) => item.isLowStock === true).length
   const onlineCount = trays.filter((item) => item.online).length
   const pendingCount = orders.filter((item) => item.status === 'pending').length
-  const title = view === 'simulator' ? 'Mô phỏng mạch' : view === 'alerts' ? 'Trung tâm cảnh báo' : view === 'shelves' ? 'Danh sách khay' : 'Tổng quan tồn kho'
+  const title = view === 'simulator' ? 'Mô phỏng mạch' : view === 'rack-simulator' ? 'Mô phỏng kệ 5 khay' : view === 'alerts' ? 'Trung tâm cảnh báo' : view === 'shelves' ? 'Danh sách khay' : 'Tổng quan tồn kho'
   const shownAlerts = view === 'alerts' ? alerts : alerts.slice(0, 4)
   const shownTrays = trays.filter((item) => !search.trim() || `${item.name} ${item.sku} ${item.id}`.toLowerCase().includes(search.trim().toLowerCase()))
 
-  async function simulate(payload) {
+  async function simulate(payload, trayId = selected.id) {
     if (apiState !== 'online') {
       setNotice('Node-RED chưa kết nối. Khởi động stack để gửi mô phỏng qua MQTT.')
       return
@@ -105,10 +130,66 @@ export default function Dashboard() {
     setBusy(true)
     setNotice('')
     try {
-      await api('/api/simulation', { method: 'POST', body: JSON.stringify({ trayId: selected.id, ...payload }) })
+      await api('/api/simulation', { method: 'POST', body: JSON.stringify({ trayId, ...payload }) })
       setNotice(apiMode === 'local-simulation'
         ? 'Kịch bản đã chạy trong local simulation; chưa phát MQTT.'
-        : 'Kịch bản đã gửi qua MQTT.')
+        : `Kịch bản đã gửi qua MQTT; ${wokwiConnected ? 'Wokwi đang kết nối.' : 'chưa nhận tín hiệu từ Wokwi.'}`)
+      window.setTimeout(() => window.dispatchEvent(new Event('inventory:refresh')), 350)
+    } catch (error) {
+      setNotice(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function handleStockChange(trayId, stockPercent) {
+    setStockInputs((current) => ({ ...current, [trayId]: stockPercent }))
+    if (apiMode !== 'integrated') return
+
+    if (stockSyncTimeout.current[trayId]) window.clearTimeout(stockSyncTimeout.current[trayId])
+    stockSyncTimeout.current[trayId] = window.setTimeout(() => {
+      delete stockSyncTimeout.current[trayId]
+      simulate({ stockPercent, driveWokwi: wokwiConnected }, trayId)
+    }, 300)
+  }
+
+  async function configureRack(targetCount = Number(rackCountInput)) {
+    setBusy(true)
+    setNotice('')
+    try {
+      await api('/api/demo/rack', {
+        method: 'PUT',
+        body: JSON.stringify({ trayCount: Number(targetCount) }),
+      })
+      rackCountDirty.current = false
+      setRackCountInput(Number(targetCount))
+      setNotice(apiMode === 'local-simulation'
+        ? `Đã cấu hình ${targetCount} khay trong local simulation; chưa phát MQTT.`
+        : `Đã gửi cấu hình ${targetCount} khay qua MQTT${wokwiConnected ? ' tới Wokwi đang kết nối.' : '; Wokwi sẽ nhận khi simulator kết nối.'}`)
+      window.setTimeout(() => window.dispatchEvent(new Event('inventory:refresh')), 350)
+    } catch (error) {
+      setNotice(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function setTrayActive(trayId, active) {
+    if (stockSyncTimeout.current[trayId]) {
+      window.clearTimeout(stockSyncTimeout.current[trayId])
+      delete stockSyncTimeout.current[trayId]
+    }
+    setBusy(true)
+    setNotice('')
+    try {
+      await api(`/api/trays/${encodeURIComponent(trayId)}/config`, {
+        method: 'PUT',
+        body: JSON.stringify({ active }),
+      })
+      if (active) setSelectedId(trayId)
+      setNotice(apiMode === 'local-simulation'
+        ? `Đã ${active ? 'bật' : 'tắt'} khay ${trayId}; thay đổi chỉ lưu trong local simulation.`
+        : `Đã ${active ? 'bật' : 'tắt'} khay ${trayId} và gửi cấu hình qua MQTT${wokwiConnected ? ' tới Wokwi.' : '; Wokwi sẽ nhận khi simulator kết nối.'}`)
       window.setTimeout(() => window.dispatchEvent(new Event('inventory:refresh')), 350)
     } catch (error) {
       setNotice(error.message)
@@ -156,21 +237,6 @@ export default function Dashboard() {
   }
 
   const changeDraft = (field, value) => setDraft((current) => ({ ...current, [field]: value }))
-  const addTray = () => {
-    const id = `tray-${Date.now().toString(36)}`
-    setConfigTrayId(id)
-    setDraft({
-      id,
-      name: 'Khay linh kiện mới',
-      sku: 'SKU-NEW',
-      itemMassGrams: 1,
-      maxCapacityUnits: 100,
-      tareWeightGrams: 250,
-      lowThresholdPercent: 15,
-      recoveryThresholdPercent: 20,
-    })
-    setConfigOpen(true)
-  }
 
   return (
     <div className="app-shell">
@@ -178,7 +244,7 @@ export default function Dashboard() {
         <div className="brand-lockup"><div className="brand-mark"><PackageOpen size={21} /></div><div><div className="brand-name">RACK<span>/30</span></div><div className="brand-caption">INVENTORY SYSTEM</div></div></div>
         <div className="workspace-label">KHO LINH KIỆN</div>
         <nav className="side-nav" aria-label="Điều hướng chính">
-          {[['overview', 'Tổng quan', LayoutDashboard], ['shelves', 'Khay hàng', Package], ['simulator', 'Mô phỏng mạch', Cpu], ['alerts', 'Cảnh báo', Bell]].map(([id, label, Icon]) => (
+          {[['overview', 'Tổng quan', LayoutDashboard], ['shelves', 'Khay hàng', Package], ['simulator', 'Mô phỏng mạch', Cpu], ['rack-simulator', 'Kệ 5 khay', PackageOpen], ['alerts', 'Cảnh báo', Bell]].map(([id, label, Icon]) => (
             <button className={`nav-item ${view === id ? 'active' : ''}`} key={id} onClick={() => setView(id)} type="button">
               <Icon size={18} /><span>{label}</span>{id === 'alerts' && alerts.length > 0 && <span className="nav-count">{alerts.length}</span>}
             </button>
@@ -203,12 +269,33 @@ export default function Dashboard() {
         </header>
 
         <main className="main-content">
-          {view === 'simulator' ? (
+          {view === 'rack-simulator' ? (
+            <RackSimulator
+              trays={trays}
+              stockInputs={stockInputs}
+              onStockChange={handleStockChange}
+              onSend={(payload, trayId) => simulate({ ...payload, driveWokwi: apiMode === 'integrated' && wokwiConnected }, trayId)}
+              onConfigureRack={configureRack}
+              onToggleTray={setTrayActive}
+              busy={busy}
+              notice={notice}
+              apiMode={apiMode}
+              wokwiConnected={wokwiConnected}
+            />
+          ) : view === 'simulator' ? (
             <CircuitLab
               tray={selected}
-              stockPercent={stockInput}
-              onStockChange={setStockInput}
-              onSend={simulate}
+              trays={trays}
+              stockInputs={stockInputs}
+              onStockChange={handleStockChange}
+              onSend={(payload, trayId) => simulate({ ...payload, driveWokwi: apiMode === 'integrated' && wokwiConnected }, trayId)}
+              rackCount={rackCountInput}
+              onRackCountChange={(count) => {
+                rackCountDirty.current = true
+                setRackCountInput(count)
+              }}
+              onConfigureRack={configureRack}
+              onSelectTray={setSelectedId}
               busy={busy}
               notice={notice}
               apiMode={apiMode}
@@ -220,7 +307,7 @@ export default function Dashboard() {
             : apiState !== 'online' && <div className="preview-banner" role="status"><CircleHelpIcon /><span><strong>Chế độ xem trước.</strong> Đang hiển thị dữ liệu mẫu; kết nối Node-RED để nhận dữ liệu và gửi lệnh mô phỏng qua MQTT.</span><a href="http://localhost:1880" target="_blank" rel="noreferrer">Mở Node-RED <ArrowUpRight size={13} /></a></div>}
           <section className="page-heading">
             <div><div className="eyebrow"><span className="eyebrow-line" />BẢNG ĐIỀU HÀNH KHO <span className="eyebrow-date">30 / INVENTORY</span></div><h1>{title}</h1><p className="page-subtitle">Theo dõi khối lượng, số lượng ước tính và yêu cầu nhập hàng theo thời gian thực.</p></div>
-            <div className="heading-actions"><span className="updated-at"><Clock3 size={14} /> Cập nhật {time(lastUpdated || selected.updatedAt)}</span><button className="button button-outline" onClick={addTray} type="button"><PlusIcon /> Thêm khay</button><button className="button button-primary" onClick={() => { setConfigTrayId(selected.id); setDraft(selected); setConfigOpen(true) }} type="button"><Settings2 size={16} /> Cấu hình khay</button></div>
+            <div className="heading-actions"><span className="updated-at"><Clock3 size={14} /> Cập nhật {time(lastUpdated || selected.updatedAt)}</span><button className="button button-primary" onClick={() => { setConfigTrayId(selected.id); setDraft(selected); setConfigOpen(true) }} type="button"><Settings2 size={16} /> Cấu hình khay</button></div>
           </section>
 
           <section className="metric-grid" aria-label="Chỉ số kho">
@@ -252,9 +339,9 @@ export default function Dashboard() {
               <section className="panel simulation-panel">
                 <div className="panel-heading simulation-heading"><div className="simulation-title-wrap"><div className="simulation-icon"><Activity size={18} /></div><div><div className="section-kicker">SIMULATION / PROTOTYPE</div><h2>Phòng thử kịch bản</h2></div></div><span className="simulation-mode"><span />{apiMode === 'local-simulation' ? 'Local API · RAM' : 'MQTT simulator'}</span></div>
                 <div className="simulation-body">
-                  <div className="sim-control"><div className="sim-label-row"><label htmlFor="stock-level">Mức tồn giả lập</label><strong>{number(stockInput)}<small>%</small></strong></div><input id="stock-level" className="stock-slider" type="range" min="0" max="100" value={stockInput} onChange={(event) => setStockInput(Number(event.target.value))} style={{ '--range-value': `${stockInput}%` }} /><div className="range-labels"><span>0% · Hết hàng</span><span>100% · Đầy khay</span></div><div className="quick-scenarios"><button type="button" onClick={() => setStockInput(10)} className="quick-chip critical-chip">Thiếu hàng · 10%</button><button type="button" onClick={() => setStockInput(62)} className="quick-chip">Bình thường · 62%</button></div></div>
-                  <div className="sim-divider" /><div className="sim-actions"><div className="actuator-preview"><div className={`led-indicator ${stockInput < 15 ? 'blinking' : ''}`} /><div><span>ĐẦU RA LED</span><strong>{stockInput < 15 ? 'Đang nhấp nháy' : 'Tắt'}</strong></div><div className="oled-mini"><span>OLED</span><strong>{number(Math.round((selected.maxCapacityUnits || 200) * stockInput / 100))} pcs</strong></div></div><button className="button button-dark" type="button" disabled={busy} onClick={() => simulate({ stockPercent: stockInput })}>{busy ? <LoaderCircle className="spin" size={16} /> : <Radio size={16} />} Gửi telemetry</button></div>
-                  <div className="abnormal-row"><span><AlertTriangle size={14} /> Kịch bản bất thường</span><button type="button" className="abnormal-button" onClick={() => simulate({ sensorValid: false })}><Gauge size={14} /> Lỗi cảm biến</button><button type="button" className="abnormal-button" onClick={() => simulate({ stockPercent: stockInput, online: false })}><WifiOff size={14} /> Mất kết nối</button><button type="button" className="abnormal-button recover" onClick={() => { setStockInput(62); simulate({ stockPercent: 62, online: true }) }}><RefreshCw size={14} /> Khôi phục</button></div>
+                  <div className="sim-control"><div className="sim-label-row"><label htmlFor="stock-level">Mức tồn giả lập · {selected.name}</label><strong>{number(stockInput)}<small>%</small></strong></div><input id="stock-level" className="stock-slider" type="range" min="0" max="100" value={stockInput} onChange={(event) => handleStockChange(selected.id, Number(event.target.value))} style={{ '--range-value': `${stockInput}%` }} /><div className="range-labels"><span>0% · Hết hàng</span><span>100% · Đầy khay</span></div><div className="quick-scenarios"><button type="button" onClick={() => handleStockChange(selected.id, 10)} className="quick-chip critical-chip">Thiếu hàng · 10%</button><button type="button" onClick={() => handleStockChange(selected.id, 62)} className="quick-chip">Bình thường · 62%</button></div></div>
+                  <div className="sim-divider" /><div className="sim-actions"><div className="actuator-preview"><div className={`led-indicator ${stockInput < 15 ? 'blinking' : ''}`} /><div><span>ĐẦU RA LED</span><strong>{stockInput < 15 ? 'Đang nhấp nháy' : 'Tắt'}</strong></div><div className="oled-mini"><span>OLED</span><strong>{number(Math.round((selected.maxCapacityUnits || 2000) * stockInput / 100))} pcs</strong></div></div><button className="button button-dark" type="button" disabled={busy} onClick={() => simulate({ stockPercent: stockInput })}>{busy ? <LoaderCircle className="spin" size={16} /> : <Radio size={16} />} Gửi telemetry</button></div>
+                  <div className="abnormal-row"><span><AlertTriangle size={14} /> Kịch bản bất thường</span><button type="button" className="abnormal-button" onClick={() => simulate({ sensorValid: false })}><Gauge size={14} /> Lỗi cảm biến</button><button type="button" className="abnormal-button" onClick={() => simulate({ stockPercent: stockInput, online: false })}><WifiOff size={14} /> Mất kết nối</button><button type="button" className="abnormal-button recover" onClick={() => { setStockInputs((current) => ({ ...current, [selected.id]: 62 })); simulate({ stockPercent: 62, online: true }) }}><RefreshCw size={14} /> Khôi phục</button></div>
                   {notice && <div className={`notice ${apiState === 'online' ? 'notice-success' : 'notice-warning'}`} role="status">{apiState === 'online' ? <CheckCircle2 size={15} /> : <CircleHelpIcon />} {notice}</div>}
                 </div>
               </section>
@@ -271,7 +358,7 @@ export default function Dashboard() {
                 <div className="detail-progress"><span className={tone(Number(selected.stockPercent) || 0)} style={{ width: `${Math.max(0, Math.min(100, Number(selected.stockPercent) || 0))}%` }} /></div>
                 <div className="detail-scale"><span>0%</span><span>Ngưỡng đặt lại <strong>{number(selected.lowThresholdPercent)}%</strong></span><span>100%</span></div>
                 {Number(selected.stockPercent) < 15 && <div className="restock-callout"><AlertTriangle size={16} /><span>Đã vượt ngưỡng tồn thấp. Kiểm tra yêu cầu nhập hàng.</span></div>}
-                <div className="detail-facts"><Fact label="Số lượng ước tính" value={<>{number(selected.quantity)} <small>/ {number(selected.maxCapacityUnits)} chiếc</small></>} /><Fact label="Khối lượng tịnh" value={<>{number(selected.netWeightGrams, 1)} <small>g</small></>} /><Fact label="Khối lượng / chiếc" value={<>{number(selected.itemMassGrams, 2)} <small>g</small></>} /><Fact label="Trạng thái thiết bị" value={selected.online ? <><Signal size={14} /> Online</> : <><WifiOff size={14} /> Offline</>} status={selected.online ? 'fact-online' : 'fact-offline'} /><Fact label="Trạng thái LED" value={selected.actuatorLed === 'blinking' ? <><i className="mini-led active" /> Nhấp nháy</> : <><i className="mini-led" /> Tắt</>} /><Fact label="Nguồn dữ liệu" value={selected.source === 'simulation' ? 'Mô phỏng' : selected.source === 'preview' ? 'Preview' : 'ESP32'} mono /></div>
+                <div className="detail-facts"><Fact label="Số lượng ước tính" value={<>{number(selected.quantity)} <small>/ {number(selected.maxCapacityUnits)} chiếc</small></>} /><Fact label="Khối lượng tịnh" value={<>{number(selected.netWeightGrams, 1)} <small>g</small></>} /><Fact label="Khối lượng / chiếc" value={<>{number(selected.itemMassGrams, 2)} <small>g</small></>} /><Fact label="Trạng thái thiết bị" value={selected.online ? <><Signal size={14} /> Online</> : <><WifiOff size={14} /> Offline</>} status={selected.online ? 'fact-online' : 'fact-offline'} /><Fact label="Trạng thái cân" value={selected.health === 'stabilizing' ? 'Chờ cân ổn định' : selected.health === 'sensor_error' ? 'Lỗi cảm biến' : !selected.online ? 'Ngoại tuyến' : selected.stable ? 'Ổn định' : 'Chưa có dữ liệu'} /><Fact label="Cấu hình thiết bị" value={configAckLabel(selected.configVersion, selected.lastConfigAck)} />{selected.lastWokwiConfigAck && <Fact label="Cấu hình Wokwi" value={configAckLabel(selected.configVersion, selected.lastWokwiConfigAck)} />}<Fact label="Trạng thái LED" value={selected.actuatorLed === 'blinking' ? <><i className="mini-led active" /> Nhấp nháy</> : <><i className="mini-led" /> Tắt</>} /><Fact label="Nguồn dữ liệu" value={selected.source === 'simulation' ? 'Mô phỏng' : selected.source === 'preview' ? 'Preview' : 'ESP32'} mono /></div>
                 <div className="detail-footer"><Clock3 size={13} /> Lần đọc cuối: {time(selected.updatedAt)}</div>
               </section>
 
@@ -311,8 +398,4 @@ function CircleHelpIcon() {
 
 function FilterIcon() {
   return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 4h11M4.5 8h7m-5 4h3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
-}
-
-function PlusIcon() {
-  return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
 }

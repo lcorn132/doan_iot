@@ -3,62 +3,76 @@
   "author": "RACK/30 inventory shelf",
   "editor": "wokwi",
   "parts": [
-    {
-      "type": "wokwi-esp32-devkit-v1",
-      "id": "esp",
-      "top": 80,
-      "left": 310,
-      "attrs": {}
-    },
-    {
-      "type": "wokwi-hx711",
-      "id": "hx711",
-      "top": 150,
-      "left": 40,
-      "attrs": {
-        "type": "5kg"
-      }
-    },
-    {
-      "type": "board-ssd1306",
-      "id": "oled",
-      "top": 90,
-      "left": 610,
-      "attrs": {
-        "i2cAddress": "0x3c"
-      }
-    },
-    {
-      "type": "wokwi-resistor",
-      "id": "red-resistor",
-      "top": 360,
-      "left": 600,
-      "attrs": {
-        "value": "330"
-      }
-    },
-    {
-      "type": "wokwi-led",
-      "id": "red-led",
-      "top": 350,
-      "left": 710,
-      "attrs": {
-        "color": "red",
-        "label": "CAN NHAP HANG"
-      }
-    }
+    {"type": "board-esp32-devkit-c-v4", "id": "esp", "top": 65, "left": 475, "attrs": {}},
+    {"type": "wokwi-hx711", "id": "hx711-1", "top": 40, "left": 95, "attrs": {"type": "5kg"}},
+    {"type": "wokwi-hx711", "id": "hx711-2", "top": 210, "left": 95, "attrs": {"type": "5kg"}},
+    {"type": "wokwi-hx711", "id": "hx711-3", "top": 380, "left": 95, "attrs": {"type": "5kg"}},
+    {"type": "wokwi-hx711", "id": "hx711-4", "top": 550, "left": 95, "attrs": {"type": "5kg"}},
+    {"type": "wokwi-hx711", "id": "hx711-5", "top": 720, "left": 95, "attrs": {"type": "5kg"}},
+    {"type": "board-ssd1306", "id": "oled", "top": 14, "left": 775, "attrs": {"i2cAddress": "0x3c"}},
+    {"type": "wokwi-neopixel", "id": "tray-led-01", "top": 177, "left": 836, "attrs": {}},
+    {"type": "wokwi-neopixel", "id": "tray-led-02", "top": 347, "left": 836, "attrs": {}},
+    {"type": "wokwi-neopixel", "id": "tray-led-03", "top": 517, "left": 836, "attrs": {}},
+    {"type": "wokwi-neopixel", "id": "tray-led-04", "top": 687, "left": 836, "attrs": {}},
+    {"type": "wokwi-neopixel", "id": "tray-led-05", "top": 857, "left": 836, "attrs": {}},
+    {"type": "wokwi-buzzer", "id": "buzzer", "top": 166, "left": 336, "attrs": {"volume": "0.1"}},
+    {"type": "wokwi-text", "id": "tray-label-01", "top": 17, "left": 154, "attrs": {"text": "KHAY 01"}},
+    {"type": "wokwi-text", "id": "tray-label-02", "top": 187, "left": 154, "attrs": {"text": "KHAY 02"}},
+    {"type": "wokwi-text", "id": "tray-label-03", "top": 357, "left": 154, "attrs": {"text": "KHAY 03"}},
+    {"type": "wokwi-text", "id": "tray-label-04", "top": 527, "left": 154, "attrs": {"text": "KHAY 04"}},
+    {"type": "wokwi-text", "id": "tray-label-05", "top": 697, "left": 154, "attrs": {"text": "KHAY 05"}},
+    {"type": "wokwi-breadboard-half", "id": "power-rails", "left": 370, "top": 390, "attrs": {}},
+    {"type": "wokwi-vcc", "id": "adapter-5v", "left": 678, "top": 620, "attrs": {}},
+    {"type": "wokwi-gnd", "id": "adapter-gnd", "left": 648, "top": 641, "attrs": {}},
+    {"type": "wokwi-text", "id": "adapter-label", "left": 494, "top": 625, "attrs": {"text": "ADAPTER 5 V DC"}}
   ],
   "connections": [
-    ["esp:RX2", "hx711:DT", "green", []],
-    ["esp:TX2", "hx711:SCK", "blue", []],
-    ["esp:VIN", "hx711:VCC", "red", []],
-    ["esp:GND.2", "hx711:GND", "black", []],
-    ["esp:D21", "oled:SDA", "green", []],
-    ["esp:D22", "oled:SCL", "blue", []],
-    ["esp:3V3", "oled:VCC", "red", []],
-    ["esp:GND.1", "oled:GND", "black", []],
-    ["esp:D25", "red-resistor:1", "green", []],
-    ["red-resistor:2", "red-led:A", "green", []],
-    ["red-led:C", "esp:GND.2", "black", []]
+    ["esp:16", "hx711-1:DT", "green", ["h28.24", "v-274.4", "h-537", "v151.3", "h35", "*"]],
+    ["esp:0", "hx711-1:SCK", "blue", ["h34.24", "v-299.6", "h-549", "v167.2", "h41", "*"]],
+    ["esp:17", "hx711-2:DT", "green", ["h52.24", "v-288.8", "h-585", "v345.3", "h59", "*"]],
+    ["esp:2", "hx711-2:SCK", "blue", ["h58.24", "v-333.2", "h-597", "v361.2", "h65", "*"]],
+    ["esp:18", "hx711-3:DT", "green", ["h76.24", "v-293.6", "h-633", "v539.3", "h83", "*"]],
+    ["esp:4", "hx711-3:SCK", "blue", ["h82.24", "v-338", "h-645", "v555.2", "h89", "*"]],
+    ["esp:19", "hx711-4:DT", "green", ["h100.24", "v-308", "h-681", "v733.3", "h107", "*"]],
+    ["esp:5", "hx711-4:SCK", "blue", ["h106.24", "v-333.2", "h-693", "v749.2", "h113", "*"]],
+    ["esp:23", "hx711-5:DT", "green", ["h124.24", "v-274.4", "h-729", "v927.3", "h131", "*"]],
+    ["esp:12", "hx711-5:SCK", "blue", ["h-52.61", "v-386", "h-462", "v943.2", "h137", "*"]],
+    ["power-rails:tp.1", "hx711-1:VCC", "red", ["v-79.3", "h-320", "v-228", "h18", "*"]],
+    ["power-rails:bn.1", "hx711-1:GND", "black", ["v71.7", "h-451", "v-591.5", "h149", "*"]],
+    ["power-rails:tp.2", "hx711-2:VCC", "red", ["v-73.3", "h-335.6", "v-64", "h24", "*"]],
+    ["power-rails:bn.2", "hx711-2:GND", "black", ["v77.7", "h-466.6", "v-427.5", "h155", "*"]],
+    ["power-rails:tp.3", "hx711-3:VCC", "red", ["v-67.3", "h-351.2", "v100", "h30", "*"]],
+    ["power-rails:bn.3", "hx711-3:GND", "black", ["v83.7", "h-482.2", "v-263.5", "h161", "*"]],
+    ["power-rails:tp.4", "hx711-4:VCC", "red", ["v-61.3", "h-378.8", "v264", "h48", "*"]],
+    ["power-rails:bn.4", "hx711-4:GND", "black", ["v89.7", "h-497.8", "v-99.5", "h167", "*"]],
+    ["power-rails:tp.5", "hx711-5:VCC", "red", ["v-55.3", "h-394.4", "v428", "h54", "*"]],
+    ["power-rails:bn.5", "hx711-5:GND", "black", ["v95.7", "h-513.4", "v64.5", "h173", "*"]],
+    ["esp:27", "oled:SDA", "green", ["h-27.61", "v-202.8", "h389.9", "v33.46", "*"]],
+    ["esp:33", "oled:SCL", "blue", ["h-35.61", "v-185", "h388.07", "v44.46", "*"]],
+    ["power-rails:tp.20", "oled:VCC", "red", ["v-54.3", "h104.8", "v-385", "h102.62", "v57.46", "*"]],
+    ["power-rails:tn.23", "oled:GND", "black", ["v-52.3", "h77.4", "v-408", "h82.17", "v68.46", "*"]],
+    ["esp:25", "tray-led-01:DIN", "green", ["h-18.61", "v-231.6", "h449", "v241.5", "h-53", "*"]],
+    ["tray-led-01:DOUT", "tray-led-02:DIN", "green", ["h-43", "v123.5", "h89", "v36", "h-26", "*"]],
+    ["tray-led-02:DOUT", "tray-led-03:DIN", "green", ["h-43", "v123.5", "h89", "v36", "h-26", "*"]],
+    ["tray-led-03:DOUT", "tray-led-04:DIN", "green", ["h-43", "v123.5", "h89", "v36", "h-26", "*"]],
+    ["tray-led-04:DOUT", "tray-led-05:DIN", "green", ["h-43", "v123.5", "h89", "v36", "h-26", "*"]],
+    ["power-rails:tp.12", "tray-led-01:VDD", "red", ["v-108.3", "h213.2", "v-113.5", "h95", "*"]],
+    ["power-rails:tp.13", "tray-led-02:VDD", "red", ["v-101.3", "h211.6", "v49.5", "h87", "*"]],
+    ["power-rails:tp.14", "tray-led-03:VDD", "red", ["v-94.3", "h210", "v212.5", "h79", "*"]],
+    ["power-rails:tp.15", "tray-led-04:VDD", "red", ["v-87.3", "h208.4", "v375.5", "h71", "*"]],
+    ["power-rails:tp.16", "tray-led-05:VDD", "red", ["v-80.3", "h197.2", "v538.5", "h63", "*"]],
+    ["power-rails:tn.17", "tray-led-01:VSS", "black", ["v-115.3", "h340.6", "v-106", "h-70", "*"]],
+    ["power-rails:tn.18", "tray-led-02:VSS", "black", ["v-108.3", "h339", "v57", "h-78", "*"]],
+    ["power-rails:tn.19", "tray-led-03:VSS", "black", ["v-101.3", "h337.4", "v220", "h-86", "*"]],
+    ["power-rails:tn.21", "tray-led-04:VSS", "black", ["v-94.3", "h316.6", "v383", "h-94", "*"]],
+    ["power-rails:tn.22", "tray-led-05:VSS", "black", ["v-87.3", "h315", "v546", "h-102", "*"]],
+    ["esp:26", "buzzer:2", "green", ["h-51.61", "v93.8", "h-55", "v-24", "*"]],
+    ["buzzer:1", "power-rails:tn.8", "black", ["v35", "h117.8", "v127.3", "*"]],
+    ["power-rails:tp.25", "power-rails:bp.25", "red", ["v-25.3", "h31.2", "v230", "h-31.2", "v-30.7", "*"]],
+    ["power-rails:tn.24", "power-rails:bn.24", "black", ["v-43.3", "h49.8", "v244", "h-49.8", "v-26.7", "*"]],
+    ["power-rails:tp.6", "esp:5V", "red", ["v-40.3", "h-2.6", "v-95.4", "h20.61", "*"]],
+    ["power-rails:tn.10", "esp:GND.3", "black", ["v-60.3", "h109", "v-200.6", "h-33.24", "*"]],
+    ["adapter-5v:VCC", "power-rails:bp.23", "red", ["v11.96", "h22.4", "v-44", "h-56.4", "v-39.7", "*"]],
+    ["adapter-gnd:GND", "power-rails:bn.21", "black", ["v-22", "h-23.8", "v-32.7", "*"]]
   ]
 }

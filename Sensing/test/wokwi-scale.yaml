@@ -1,0 +1,25 @@
+name: Cân và ngưỡng cảnh báo của kệ 5 khay
+version: 1
+author: Nhóm 10
+steps:
+  - wait-serial: "[WOKWI] tray-demo-05 net=0.0g units=0 stock=0.0% low=1"
+  - set-control: { part-id: hx711-1, name: load, value: 5 }
+  - set-control: { part-id: hx711-2, name: load, value: 5 }
+  - set-control: { part-id: hx711-3, name: load, value: 5 }
+  - set-control: { part-id: hx711-4, name: load, value: 5 }
+  - set-control: { part-id: hx711-5, name: load, value: 5 }
+  - wait-serial: "[WOKWI] tray-demo-01 net=5000.0g units=2000 stock=100.0% low=0"
+  - wait-serial: "[WOKWI] tray-demo-02 net=5000.0g units=2000 stock=100.0% low=0"
+  - wait-serial: "[WOKWI] tray-demo-03 net=5000.0g units=2000 stock=100.0% low=0"
+  - wait-serial: "[WOKWI] tray-demo-04 net=5000.0g units=2000 stock=100.0% low=0"
+  - wait-serial: "[WOKWI] tray-demo-05 net=5000.0g units=2000 stock=100.0% low=0"
+  - set-control: { part-id: hx711-1, name: load, value: 0.7 }
+  - wait-serial: "[WOKWI] tray-demo-01 net=700.0g units=280 stock=14.0% low=1"
+  - set-control: { part-id: hx711-1, name: load, value: 0.75 }
+  - wait-serial: "[WOKWI] tray-demo-01 net=750.0g units=300 stock=15.0% low=0"
+  - set-control: { part-id: hx711-2, name: load, value: 0.7 }
+  - wait-serial: "[WOKWI] tray-demo-02 net=700.0g units=280 stock=14.0% low=1"
+  - set-control: { part-id: hx711-2, name: load, value: 0.75 }
+  - wait-serial: "[WOKWI] tray-demo-02 net=750.0g units=300 stock=15.0% low=1"
+  - set-control: { part-id: hx711-2, name: load, value: 1 }
+  - wait-serial: "[WOKWI] tray-demo-02 net=1000.0g units=400 stock=20.0% low=0"

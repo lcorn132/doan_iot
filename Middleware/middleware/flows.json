@@ -3,18 +3,18 @@
     "id": "inventory-tab",
     "type": "tab",
     "label": "Kệ hàng thông minh",
-    "disabled": false,
-    "info": ""
+    "disabled": false
   },
   {
     "id": "mqtt-local",
     "type": "mqtt-broker",
-    "name": "Mosquitto nội bộ",
-    "broker": "${INVENTORY_MQTT_HOST}",
+    "name": "EMQX Cloud - Trạng thái tồn kho",
+    "broker": "${INVENTORY_MQTT_URL}",
     "port": "${INVENTORY_MQTT_PORT}",
     "clientid": "node-red-inventory",
     "autoConnect": true,
-    "usetls": false,
+    "usetls": true,
+    "verifyservercert": true,
     "protocolVersion": "4",
     "keepalive": "60",
     "cleansession": true,
@@ -37,12 +37,13 @@
   {
     "id": "mqtt-wokwi",
     "type": "mqtt-broker",
-    "name": "Broker Wokwi công cộng",
-    "broker": "${WOKWI_MQTT_HOST}",
+    "name": "EMQX Cloud - Wokwi",
+    "broker": "${WOKWI_MQTT_URL}",
     "port": "${WOKWI_MQTT_PORT}",
     "clientid": "rack30-wokwi-bridge-a6c13d8e",
     "autoConnect": true,
-    "usetls": false,
+    "usetls": true,
+    "verifyservercert": true,
     "protocolVersion": "4",
     "keepalive": "60",
     "cleansession": true,
@@ -73,43 +74,51 @@
     "once": true,
     "onceDelay": 1,
     "topic": "",
-    "x": 250,
-    "y": 80,
+    "x": 245,
+    "y": 890,
     "wires": [
       [
         "seed-config"
       ]
-    ]
+    ],
+    "g": "group-configuration"
   },
   {
     "id": "seed-config",
     "type": "function",
     "z": "inventory-tab",
     "name": "Lưu trạng thái tồn kho ban đầu",
-    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nglobal.set('inventoryStore', store);\nconst config = store.configs[service.DEFAULT_TRAY_ID];\nconst localConfig = { topic: `inventory/${config.id}/config/set`, payload: { schema: '1', ...config }, retain: true, qos: 1 };\nconst wokwiConfig = { topic: 'rack30/wokwi/a6c13d8e/config/set', payload: { schema: '1', ...config }, retain: true, qos: 1 };\nreturn [localConfig, wokwiConfig];",
-    "outputs": 2,
+    "func": "const service = global.get('inventory');\nconst store = service.migrateDemoRack(global.get('inventoryStore'));\nservice.expirePresence(store);\nglobal.set('inventoryStore', store);\nconst configs = Object.values(store.configs).filter(config => service.isDemoTrayId(config.id));\nconst local = configs.filter(config => config.active !== false).map(config => ({ topic: `inventory/${config.id}/config/set`, payload: { schema: '1', ...config }, retain: true, qos: 1 }));\nconst wokwi = env.get('WOKWI_BRIDGE_ENABLED') === 'true' ? configs.filter(config => config.demoRackIndex).map(service.createWokwiConfigMessage) : null;\nconst states = configs.map(config => ({\n  topic: `inventory/${config.id}/state`,\n  payload: store.trays[config.id] || { id: config.id, online: false, health: 'awaiting_data', isLowStock: false },\n  retain: true,\n  qos: 1,\n}));\nconst restock = configs.map(config => ({\n  topic: `inventory/${config.id}/restock/state`,\n  payload: store.orders.find(order => order.trayId === config.id) || { trayId: config.id, status: 'none', quantityToOrder: 0 },\n  retain: true,\n  qos: 1,\n}));\nreturn [local, wokwi, states, restock];",
+    "outputs": 4,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 685,
-    "y": 80,
+    "x": 660,
+    "y": 890,
     "wires": [
       [
-        "mqtt-config-out"
+        "send-seed-config-mqtt-config-out"
       ],
       [
-        "mqtt-wokwi-config-out"
+        "send-seed-config-mqtt-wokwi-config-out"
+      ],
+      [
+        "send-seed-config-mqtt-state-out"
+      ],
+      [
+        "send-seed-config-mqtt-restock-state-out"
       ]
-    ]
+    ],
+    "g": "group-configuration"
   },
   {
     "id": "mqtt-telemetry-in",
     "type": "mqtt in",
     "z": "inventory-tab",
-    "name": "Dữ liệu cân từ ESP32 (Telemetry)",
-    "topic": "inventory/tray-demo/telemetry",
+    "name": "Uplink: dữ liệu cân",
+    "topic": "inventory/+/telemetry",
     "qos": "1",
     "datatype": "json",
     "broker": "mqtt-local",
@@ -117,19 +126,20 @@
     "rap": true,
     "rh": 0,
     "inputs": 0,
-    "x": 250,
-    "y": 160,
+    "x": 245,
+    "y": 635,
     "wires": [
       [
         "process-telemetry"
       ]
-    ]
+    ],
+    "g": "group-sensing"
   },
   {
     "id": "process-telemetry",
     "type": "function",
     "z": "inventory-tab",
-    "name": "Kiểm tra dữ liệu, tính tồn kho & áp dụng Luật cảnh báo",
+    "name": "Kiểm tra cân và tính tồn kho",
     "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst result = service.processTelemetry(store, msg.topic, msg.payload);\nglobal.set('inventoryStore', result.store);\nconst publish = (item) => item ? { ...item, qos: 1 } : null;\nreturn [publish(result.stateMessage), publish(result.alertMessage), publish(result.restockMessage), publish(result.restockStateMessage)];",
     "outputs": 4,
     "timeout": 0,
@@ -137,29 +147,30 @@
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 685,
-    "y": 160,
+    "x": 660,
+    "y": 635,
     "wires": [
       [
-        "mqtt-state-out"
+        "send-process-telemetry-mqtt-state-out"
       ],
       [
-        "mqtt-alert-out"
+        "send-process-telemetry-mqtt-alert-out"
       ],
       [
-        "mqtt-restock-out"
+        "send-process-telemetry-mqtt-restock-out"
       ],
       [
-        "mqtt-restock-state-out"
+        "send-process-telemetry-mqtt-restock-state-out"
       ]
-    ]
+    ],
+    "g": "group-sensing"
   },
   {
     "id": "mqtt-status-in",
     "type": "mqtt in",
     "z": "inventory-tab",
-    "name": "Trạng thái thiết bị Online/Offline (LWT)",
-    "topic": "inventory/tray-demo/status",
+    "name": "Uplink: trạng thái thiết bị (LWT)",
+    "topic": "inventory/+/status",
     "qos": "1",
     "datatype": "json",
     "broker": "mqtt-local",
@@ -167,20 +178,21 @@
     "rap": true,
     "rh": 0,
     "inputs": 0,
-    "x": 250,
-    "y": 240,
+    "x": 245,
+    "y": 360,
     "wires": [
       [
         "process-status"
       ]
-    ]
+    ],
+    "g": "group-sensing"
   },
   {
     "id": "mqtt-config-ack-in",
     "type": "mqtt in",
     "z": "inventory-tab",
-    "name": "Nhận xác nhận cấu hình từ ESP32 (ACK)",
-    "topic": "inventory/tray-demo/config/ack",
+    "name": "Uplink: xác nhận cấu hình ESP32",
+    "topic": "inventory/+/config/ack",
     "qos": "1",
     "datatype": "json",
     "broker": "mqtt-local",
@@ -188,59 +200,222 @@
     "rap": true,
     "rh": 0,
     "inputs": 0,
-    "x": 250,
-    "y": 300,
+    "x": 245,
+    "y": 490,
     "wires": [
       [
         "process-config-ack"
       ]
-    ]
+    ],
+    "g": "group-sensing"
+  },
+  {
+    "id": "mqtt-wokwi-config-ack-in",
+    "type": "mqtt in",
+    "z": "inventory-tab",
+    "name": "Nhận xác nhận cấu hình từ ESP32 (ACK)",
+    "topic": "rack30/wokwi/a6c13d8e/config/ack",
+    "qos": "1",
+    "datatype": "json",
+    "broker": "mqtt-wokwi",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 245,
+    "y": 435,
+    "wires": [
+      [
+        "process-config-ack"
+      ]
+    ],
+    "g": "group-sensing"
+  },
+  {
+    "id": "mqtt-wokwi-telemetry-in",
+    "type": "mqtt in",
+    "z": "inventory-tab",
+    "name": "Dữ liệu cân từ ESP32 (Telemetry)",
+    "topic": "rack30/wokwi/a6c13d8e/telemetry",
+    "qos": "1",
+    "datatype": "json",
+    "broker": "mqtt-wokwi",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 245,
+    "y": 146,
+    "wires": [
+      [
+        "process-secondary-mqtt",
+        "debug-five-wokwi-telemetry"
+      ]
+    ],
+    "g": "group-sensing"
+  },
+  {
+    "id": "mqtt-wokwi-status-in",
+    "type": "mqtt in",
+    "z": "inventory-tab",
+    "name": "Trạng thái thiết bị Online/Offline (LWT)",
+    "topic": "rack30/wokwi/a6c13d8e/status",
+    "qos": "1",
+    "datatype": "json",
+    "broker": "mqtt-wokwi",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 245,
+    "y": 305,
+    "wires": [
+      [
+        "process-status"
+      ]
+    ],
+    "g": "group-sensing"
+  },
+  {
+    "id": "mqtt-restock-ack-in",
+    "type": "mqtt in",
+    "z": "inventory-tab",
+    "name": "Nhận xác nhận nhập hàng từ Home Assistant",
+    "topic": "inventory/+/restock/ack",
+    "qos": "1",
+    "datatype": "json",
+    "broker": "mqtt-local",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 245,
+    "y": 2025,
+    "wires": [
+      [
+        "process-restock-ack"
+      ]
+    ],
+    "g": "group-applications"
+  },
+  {
+    "id": "process-restock-ack",
+    "type": "function",
+    "z": "inventory-tab",
+    "name": "Xác nhận yêu cầu nhập hàng",
+    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst result = service.acknowledgeRestock(store, msg.topic, msg.payload, msg.retain);\nglobal.set('inventoryStore', result.store);\nreturn result.stateMessage ? { ...result.stateMessage, qos: 1 } : null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 660,
+    "y": 2025,
+    "wires": [
+      [
+        "send-process-restock-ack-mqtt-restock-state-out"
+      ]
+    ],
+    "g": "group-applications"
+  },
+  {
+    "id": "legacy-presence-tick",
+    "type": "inject",
+    "z": "inventory-tab",
+    "name": "Kiểm tra mất tín hiệu",
+    "props": [],
+    "repeat": "5",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 1,
+    "topic": "",
+    "x": 245,
+    "y": 210,
+    "wires": [
+      [
+        "process-secondary-mqtt"
+      ]
+    ],
+    "g": "group-sensing"
+  },
+  {
+    "id": "process-secondary-mqtt",
+    "type": "function",
+    "z": "inventory-tab",
+    "name": "Kiểm tra dữ liệu, tính tồn kho & áp dụng Luật cảnh báo",
+    "func": "const service = global.get('inventory');\nif (msg.topic?.startsWith('rack30/wokwi/') && env.get('WOKWI_BRIDGE_ENABLED') !== 'true') return null;\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst result = !msg.topic\n  ? service.expirePresence(store)\n  : service.processSecondaryMqtt(store, msg.topic, msg.payload, msg.retain);\nglobal.set('inventoryStore', result.store);\nconst publish = item => item ? { ...item, qos: 1 } : null;\nreturn [result.stateMessages ? result.stateMessages.map(publish) : publish(result.stateMessage), result.alertMessages ? result.alertMessages.map(publish) : publish(result.alertMessage), publish(result.restockMessage), publish(result.restockStateMessage)];",
+    "outputs": 4,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 660,
+    "y": 146,
+    "wires": [
+      [
+        "send-process-secondary-mqtt-mqtt-state-out"
+      ],
+      [
+        "send-process-secondary-mqtt-mqtt-alert-out"
+      ],
+      [
+        "send-process-secondary-mqtt-mqtt-restock-out"
+      ],
+      [
+        "send-process-secondary-mqtt-mqtt-restock-state-out"
+      ]
+    ],
+    "g": "group-sensing"
   },
   {
     "id": "process-config-ack",
     "type": "function",
     "z": "inventory-tab",
     "name": "Theo dõi ACK & cảnh báo nếu bị từ chối",
-    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst result = service.processConfigAck(store, msg.topic, msg.payload);\nglobal.set('inventoryStore', result.store);\nreturn [result.stateMessage ? { ...result.stateMessage, qos: 1 } : null, result.alertMessage ? { ...result.alertMessage, qos: 1 } : null];",
+    "func": "if (msg.retain || (msg.topic === 'rack30/wokwi/a6c13d8e/config/ack' && env.get('WOKWI_BRIDGE_ENABLED') !== 'true')) return null;\nconst service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst result = service.processConfigAck(store, msg.topic, msg.payload);\nglobal.set('inventoryStore', result.store);\nreturn [result.stateMessage ? { ...result.stateMessage, qos: 1 } : null, result.alertMessage ? { ...result.alertMessage, qos: 1 } : null];",
     "outputs": 2,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 685,
-    "y": 300,
+    "x": 660,
+    "y": 460,
     "wires": [
       [
-        "mqtt-state-out"
+        "send-process-config-ack-mqtt-state-out"
       ],
       [
-        "mqtt-alert-out"
+        "send-process-config-ack-mqtt-alert-out"
       ]
-    ]
+    ],
+    "g": "group-sensing"
   },
   {
     "id": "process-status",
     "type": "function",
     "z": "inventory-tab",
     "name": "Xử lý chuyển trạng thái Online/Offline (Luật 2)",
-    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst result = service.processDeviceStatus(store, msg.topic, msg.payload);\nglobal.set('inventoryStore', result.store);\nconst publish = (item) => item ? { ...item, qos: 1 } : null;\nreturn [publish(result.stateMessage), publish(result.alertMessage)];",
+    "func": "const service = global.get('inventory');\nconst fromWokwi = msg.topic === 'rack30/wokwi/a6c13d8e/status';\nif (fromWokwi && env.get('WOKWI_BRIDGE_ENABLED') !== 'true') return null;\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst result = fromWokwi\n  ? service.processSecondaryMqtt(store, msg.topic, msg.payload, msg.retain)\n  : service.processDeviceStatus(store, msg.topic, msg.payload);\nglobal.set('inventoryStore', result.store);\nconst publish = item => item ? { ...item, qos: 1 } : null;\nreturn [\n  result.stateMessages?.map(publish) ?? publish(result.stateMessage),\n  result.alertMessages?.map(publish) ?? publish(result.alertMessage)\n];",
     "outputs": 2,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 685,
-    "y": 240,
+    "x": 660,
+    "y": 330,
     "wires": [
       [
-        "mqtt-state-out"
+        "send-process-status-mqtt-state-out"
       ],
       [
-        "mqtt-alert-out"
+        "send-process-status-mqtt-alert-out"
       ]
-    ]
+    ],
+    "g": "group-sensing"
   },
   {
     "id": "mqtt-state-out",
@@ -251,9 +426,10 @@
     "qos": "1",
     "retain": "",
     "broker": "mqtt-local",
-    "x": 1130,
-    "y": 160,
-    "wires": []
+    "x": 1810,
+    "y": 90,
+    "wires": [],
+    "g": "group-destinations"
   },
   {
     "id": "mqtt-alert-out",
@@ -264,9 +440,10 @@
     "qos": "1",
     "retain": "",
     "broker": "mqtt-local",
-    "x": 1130,
-    "y": 220,
-    "wires": []
+    "x": 1810,
+    "y": 175,
+    "wires": [],
+    "g": "group-destinations"
   },
   {
     "id": "mqtt-restock-out",
@@ -277,9 +454,10 @@
     "qos": "1",
     "retain": "",
     "broker": "mqtt-local",
-    "x": 1130,
-    "y": 280,
-    "wires": []
+    "x": 1810,
+    "y": 260,
+    "wires": [],
+    "g": "group-destinations"
   },
   {
     "id": "mqtt-restock-state-out",
@@ -290,9 +468,10 @@
     "qos": "1",
     "retain": "",
     "broker": "mqtt-local",
-    "x": 1130,
-    "y": 315,
-    "wires": []
+    "x": 1810,
+    "y": 345,
+    "wires": [],
+    "g": "group-destinations"
   },
   {
     "id": "mqtt-config-out",
@@ -303,35 +482,38 @@
     "qos": "1",
     "retain": "",
     "broker": "mqtt-local",
-    "x": 1130,
-    "y": 365,
-    "wires": []
+    "x": 1810,
+    "y": 430,
+    "wires": [],
+    "g": "group-destinations"
   },
   {
     "id": "mqtt-wokwi-load-out",
     "type": "mqtt out",
     "z": "inventory-tab",
-    "name": "Điều khiển tải Wokwi (Topic công cộng)",
+    "name": "Điều khiển tải Wokwi (EMQX Cloud)",
     "topic": "",
     "qos": "1",
     "retain": "",
     "broker": "mqtt-wokwi",
-    "x": 1130,
-    "y": 650,
-    "wires": []
+    "x": 1090,
+    "y": 1785,
+    "wires": [],
+    "g": "group-applications"
   },
   {
     "id": "mqtt-wokwi-config-out",
     "type": "mqtt out",
     "z": "inventory-tab",
-    "name": "Gửi cấu hình xuống Wokwi (Topic công cộng)",
+    "name": "Gửi cấu hình xuống Wokwi (EMQX Cloud)",
     "topic": "",
     "qos": "1",
     "retain": "",
     "broker": "mqtt-wokwi",
-    "x": 1130,
-    "y": 415,
-    "wires": []
+    "x": 1810,
+    "y": 515,
+    "wires": [],
+    "g": "group-destinations"
   },
   {
     "id": "api-get",
@@ -342,33 +524,35 @@
     "method": "get",
     "upload": false,
     "swaggerDoc": "",
-    "x": 250,
-    "y": 440,
+    "x": 245,
+    "y": 1540,
     "wires": [
       [
         "api-get-handler"
       ]
-    ]
+    ],
+    "g": "group-applications"
   },
   {
     "id": "api-get-handler",
     "type": "function",
     "z": "inventory-tab",
     "name": "Xử lý truy vấn dữ liệu API",
-    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst resource = msg.req.params.resource;\nconst trays = Object.values(store.configs).map((config) => ({ ...config, ...(store.trays[config.id] || { id: config.id, online: false, health: 'awaiting_data', isLowStock: false, actuatorLed: 'off' }) }));\nconst data = {\n  health: { ok: true, service: 'inventory-middleware' },\n  trays,\n  alerts: store.alerts,\n  orders: store.orders,\n};\nif (!Object.hasOwn(data, resource)) {\n  msg.statusCode = 404;\n  msg.payload = { error: 'Unknown API resource' };\n} else {\n  msg.statusCode = 200;\n  msg.payload = data[resource];\n}\nmsg.headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };\nreturn msg;",
+    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst resource = msg.req.params.resource;\nconst trays = Object.values(store.configs).filter(config => service.isDemoTrayId(config.id) && config.active !== false).map((config) => ({ ...config, ...(store.trays[config.id] || { id: config.id, online: false, health: 'awaiting_data', isLowStock: false, actuatorLed: 'off' }) }));\nconst data = {\n  health: { ok: true, service: 'inventory-middleware', wokwi: service.getWokwiStatus(store) },\n  trays,\n  alerts: store.alerts.filter(item => service.isDemoTrayId(item.trayId)),\n  orders: store.orders.filter(item => service.isDemoTrayId(item.trayId)),\n};\nif (!Object.hasOwn(data, resource)) {\n  msg.statusCode = 404;\n  msg.payload = { error: 'Unknown API resource' };\n} else {\n  msg.statusCode = 200;\n  msg.payload = data[resource];\n}\nmsg.headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };\nreturn msg;",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 685,
-    "y": 440,
+    "x": 660,
+    "y": 1540,
     "wires": [
       [
-        "api-response"
+        "send-api-get-handler-api-response"
       ]
-    ]
+    ],
+    "g": "group-applications"
   },
   {
     "id": "api-put-config",
@@ -379,39 +563,44 @@
     "method": "put",
     "upload": false,
     "swaggerDoc": "",
-    "x": 250,
-    "y": 520,
+    "x": 245,
+    "y": 1110,
     "wires": [
       [
         "api-config-handler"
       ]
-    ]
+    ],
+    "g": "group-configuration"
   },
   {
     "id": "api-config-handler",
     "type": "function",
     "z": "inventory-tab",
     "name": "Kiểm tra cấu hình & gửi lệnh MQTT",
-    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\ntry {\n  const result = service.updateTrayConfig(store, msg.req.params.trayId, msg.payload || {});\n  global.set('inventoryStore', result.store);\n  const configPayload = { schema: '1', ...result.config };\n  const downlink = { topic: `inventory/${result.config.id}/config/set`, payload: configPayload, qos: 1, retain: true };\n  const wokwiDownlink = { topic: 'rack30/wokwi/a6c13d8e/config/set', payload: configPayload, qos: 1, retain: true };\n  const response = { ...msg, statusCode: 200, payload: { config: result.config, published: true }, headers: { 'content-type': 'application/json; charset=utf-8' } };\n  return [downlink, wokwiDownlink, response];\n} catch (error) {\n  const response = { ...msg, statusCode: 400, payload: { error: error.message }, headers: { 'content-type': 'application/json; charset=utf-8' } };\n  return [null, null, response];\n}",
-    "outputs": 3,
+    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\ntry {\n  const result = service.updateTrayConfig(store, msg.req.params.trayId, msg.payload || {});\n  global.set('inventoryStore', result.store);\n  const configPayload = { schema: '1', ...result.config };\n  const downlink = { topic: `inventory/${result.config.id}/config/set`, payload: configPayload, qos: 1, retain: true };\n  const wokwiDownlink = env.get('WOKWI_BRIDGE_ENABLED') === 'true' && result.config.demoRackIndex ? service.createWokwiConfigMessage(result.config) : null;\n  const response = { ...msg, statusCode: 200, payload: { config: result.config, published: true }, headers: { 'content-type': 'application/json; charset=utf-8' } };\n  return [downlink, wokwiDownlink, response, { ...result.stateMessage, qos: 1 }];\n} catch (error) {\n  const response = { ...msg, statusCode: 400, payload: { error: error.message }, headers: { 'content-type': 'application/json; charset=utf-8' } };\n  return [null, null, response, null];\n}",
+    "outputs": 4,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 685,
-    "y": 520,
+    "x": 660,
+    "y": 1110,
     "wires": [
       [
-        "mqtt-config-out"
+        "send-api-config-handler-mqtt-config-out"
       ],
       [
-        "mqtt-wokwi-config-out"
+        "send-api-config-handler-mqtt-wokwi-config-out"
       ],
       [
-        "api-response"
+        "send-api-config-handler-api-response"
+      ],
+      [
+        "send-api-config-handler-mqtt-state-out"
       ]
-    ]
+    ],
+    "g": "group-configuration"
   },
   {
     "id": "api-simulation",
@@ -422,28 +611,29 @@
     "method": "post",
     "upload": false,
     "swaggerDoc": "",
-    "x": 250,
-    "y": 600,
+    "x": 245,
+    "y": 1705,
     "wires": [
       [
         "api-simulation-handler"
       ]
-    ]
+    ],
+    "g": "group-applications"
   },
   {
     "id": "api-simulation-handler",
     "type": "function",
     "z": "inventory-tab",
     "name": "Sinh dữ liệu giả lập & kịch bản chấp hành",
-    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\ntry {\n  const input = msg.payload || {};\n  const result = service.createSimulationPayload(store, input);\n  const telemetry = input.online === false ? null : { topic: `inventory/${result.trayId}/telemetry`, payload: result.telemetry, qos: 1 };\n  const status = { topic: `inventory/${result.trayId}/status`, payload: result.status, qos: 1 };\n  const response = { ...msg, statusCode: 202, payload: { accepted: true, trayId: result.trayId, scenario: input.online === false ? 'device_offline' : result.telemetry.sensorValid ? 'telemetry' : 'sensor_error' }, headers: { 'content-type': 'application/json; charset=utf-8' } };\n  const wokwiLoad = input.online === false ? null : { topic: 'rack30/wokwi/a6c13d8e/load', payload: { schema: '1', sensorValid: result.telemetry.sensorValid !== false, grossWeightGrams: Number(result.telemetry.grossWeightGrams || 0) }, qos: 1 };\n  return [telemetry, status, response, wokwiLoad];\n} catch (error) {\n  const response = { ...msg, statusCode: 400, payload: { error: error.message }, headers: { 'content-type': 'application/json; charset=utf-8' } };\n  return [null, null, response, null];\n}",
+    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\ntry {\n  const input = msg.payload || {};\n  const result = service.createSimulationPayload(store, input);\n  if (input.driveWokwi === true && input.online !== false) {\n    if (env.get('WOKWI_BRIDGE_ENABLED') !== 'true' || !store.configs[result.trayId]?.demoRackIndex) {\n      throw new Error('Wokwi MQTT chưa bật hoặc khay không được hỗ trợ.');\n    }\n    const load = { topic: 'rack30/wokwi/a6c13d8e/load', payload: { schema: '1', trayId: result.trayId, sensorValid: result.telemetry.sensorValid !== false, stable: result.telemetry.stable !== false, grossWeightGrams: Number(result.telemetry.grossWeightGrams || 0) }, qos: 1 };\n    const response = { ...msg, statusCode: 202, payload: { accepted: true, target: 'wokwi', trayId: result.trayId }, headers: { 'content-type': 'application/json; charset=utf-8' } };\n    return [null, null, response, load];\n  }\n  const telemetry = input.online === false ? null : { topic: `inventory/${result.trayId}/telemetry`, payload: result.telemetry, qos: 1 };\n  const status = { topic: `inventory/${result.trayId}/status`, payload: result.status, qos: 1 };\n  const response = { ...msg, statusCode: 202, payload: { accepted: true, trayId: result.trayId, scenario: input.online === false ? 'device_offline' : result.telemetry.sensorValid ? 'telemetry' : 'sensor_error' }, headers: { 'content-type': 'application/json; charset=utf-8' } };\n  return [telemetry, status, response, null];\n} catch (error) {\n  const response = { ...msg, statusCode: 400, payload: { error: error.message }, headers: { 'content-type': 'application/json; charset=utf-8' } };\n  return [null, null, response, null];\n}",
     "outputs": 4,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 685,
-    "y": 600,
+    "x": 660,
+    "y": 1705,
     "wires": [
       [
         "mqtt-sim-telemetry-out"
@@ -452,12 +642,13 @@
         "mqtt-sim-status-out"
       ],
       [
-        "api-response"
+        "send-api-simulation-handler-api-response"
       ],
       [
         "mqtt-wokwi-load-out"
       ]
-    ]
+    ],
+    "g": "group-applications"
   },
   {
     "id": "mqtt-sim-telemetry-out",
@@ -468,9 +659,10 @@
     "qos": "1",
     "retain": "",
     "broker": "mqtt-local",
-    "x": 1130,
-    "y": 540,
-    "wires": []
+    "x": 1090,
+    "y": 1620,
+    "wires": [],
+    "g": "group-applications"
   },
   {
     "id": "mqtt-sim-status-out",
@@ -481,9 +673,10 @@
     "qos": "1",
     "retain": "",
     "broker": "mqtt-local",
-    "x": 1130,
-    "y": 600,
-    "wires": []
+    "x": 1090,
+    "y": 1675,
+    "wires": [],
+    "g": "group-applications"
   },
   {
     "id": "api-orders-patch",
@@ -494,13 +687,14 @@
     "method": "patch",
     "upload": false,
     "swaggerDoc": "",
-    "x": 250,
-    "y": 680,
+    "x": 245,
+    "y": 1910,
     "wires": [
       [
         "api-order-handler"
       ]
-    ]
+    ],
+    "g": "group-applications"
   },
   {
     "id": "api-order-handler",
@@ -514,16 +708,17 @@
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 685,
-    "y": 680,
+    "x": 660,
+    "y": 1910,
     "wires": [
       [
-        "mqtt-restock-state-out"
+        "send-api-order-handler-mqtt-restock-state-out"
       ],
       [
-        "api-response"
+        "send-api-order-handler-api-response"
       ]
-    ]
+    ],
+    "g": "group-applications"
   },
   {
     "id": "api-response",
@@ -532,104 +727,822 @@
     "name": "Trả phản hồi JSON API",
     "statusCode": "",
     "headers": {},
-    "x": 1130,
-    "y": 465,
-    "wires": []
+    "x": 1810,
+    "y": 600,
+    "wires": [],
+    "g": "group-destinations"
   },
   {
-    "id": "mqtt-wokwi-telemetry-in",
-    "type": "mqtt in",
+    "id": "api-put-demo-rack",
+    "type": "http in",
     "z": "inventory-tab",
-    "name": "Uplink: số cân Wokwi",
-    "topic": "rack30/wokwi/a6c13d8e/telemetry",
-    "qos": "1",
-    "datatype": "json",
-    "broker": "mqtt-wokwi",
-    "nl": false,
-    "rap": true,
-    "rh": 0,
-    "inputs": 0,
-    "x": 250,
-    "y": 780,
+    "name": "Cấu hình số khay",
+    "url": "/api/demo/rack",
+    "method": "put",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 245,
+    "y": 1330,
     "wires": [
       [
-        "normalize-wokwi-uplink"
+        "api-demo-rack-handler"
       ]
-    ]
+    ],
+    "g": "group-configuration"
   },
   {
-    "id": "mqtt-wokwi-status-in",
-    "type": "mqtt in",
-    "z": "inventory-tab",
-    "name": "Uplink: trạng thái Wokwi",
-    "topic": "rack30/wokwi/a6c13d8e/status",
-    "qos": "1",
-    "datatype": "json",
-    "broker": "mqtt-wokwi",
-    "nl": false,
-    "rap": true,
-    "rh": 0,
-    "inputs": 0,
-    "x": 250,
-    "y": 855,
-    "wires": [
-      [
-        "normalize-wokwi-uplink"
-      ]
-    ]
-  },
-  {
-    "id": "mqtt-wokwi-config-ack-in",
-    "type": "mqtt in",
-    "z": "inventory-tab",
-    "name": "Uplink: xác nhận cấu hình Wokwi",
-    "topic": "rack30/wokwi/a6c13d8e/config/ack",
-    "qos": "1",
-    "datatype": "json",
-    "broker": "mqtt-wokwi",
-    "nl": false,
-    "rap": true,
-    "rh": 0,
-    "inputs": 0,
-    "x": 250,
-    "y": 930,
-    "wires": [
-      [
-        "normalize-wokwi-uplink"
-      ]
-    ]
-  },
-  {
-    "id": "normalize-wokwi-uplink",
+    "id": "api-demo-rack-handler",
     "type": "function",
     "z": "inventory-tab",
-    "name": "Chuẩn hóa dữ liệu Wokwi",
-    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst result = service.normalizeWokwiUplink(store, msg.topic, msg.payload, msg.retain);\nglobal.set('inventoryStore', result.store);\nreturn result.message;",
-    "outputs": 1,
+    "name": "Cập nhật kệ và gửi MQTT Downlink",
+    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\ntry {\n  const result = service.configureDemoRack(store, msg.payload?.trayCount);\n  global.set('inventoryStore', result.store);\n  const configs = result.configs;\n  const local = configs.map(config => ({ topic: `inventory/${config.id}/config/set`, payload: { schema: '1', ...config }, qos: 1, retain: true }));\n  const wokwi = env.get('WOKWI_BRIDGE_ENABLED') === 'true' ? configs.map(service.createWokwiConfigMessage) : null;\n  const states = configs.filter(config => result.store.trays[config.id]).map(config => ({\n    topic: `inventory/${config.id}/state`, payload: result.store.trays[config.id], qos: 1, retain: true\n  }));\n  msg.statusCode = 200;\n  msg.payload = { trayCount: result.trayCount, trays: configs.filter(config => config.active) };\n  return [local, wokwi, msg, states];\n} catch (error) {\n  msg.statusCode = 400;\n  msg.payload = { error: error.message };\n  return [null, null, msg, null];\n}",
+    "outputs": 4,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 685,
-    "y": 855,
+    "x": 660,
+    "y": 1330,
     "wires": [
       [
-        "mqtt-wokwi-uplink-out"
+        "send-api-demo-rack-handler-mqtt-config-out"
+      ],
+      [
+        "send-api-demo-rack-handler-mqtt-wokwi-config-out"
+      ],
+      [
+        "send-api-demo-rack-handler-api-response"
+      ],
+      [
+        "send-api-demo-rack-handler-mqtt-state-out"
       ]
-    ]
+    ],
+    "g": "group-configuration"
   },
   {
-    "id": "mqtt-wokwi-uplink-out",
-    "type": "mqtt out",
+    "id": "receive-mqtt-state-out",
+    "type": "link in",
     "z": "inventory-tab",
-    "name": "Chuyển dữ liệu Wokwi vào Mosquitto",
-    "topic": "",
-    "qos": "1",
-    "retain": "",
-    "broker": "mqtt-local",
-    "x": 1130,
-    "y": 855,
+    "name": "Trạng thái khay",
+    "l": true,
+    "links": [
+      "send-process-secondary-mqtt-mqtt-state-out",
+      "send-process-status-mqtt-state-out",
+      "send-process-config-ack-mqtt-state-out",
+      "send-process-telemetry-mqtt-state-out",
+      "send-seed-config-mqtt-state-out",
+      "send-api-config-handler-mqtt-state-out",
+      "send-api-demo-rack-handler-mqtt-state-out"
+    ],
+    "wires": [
+      [
+        "mqtt-state-out",
+        "debug-five-tray-state"
+      ]
+    ],
+    "x": 1490,
+    "y": 90,
+    "g": "group-destinations"
+  },
+  {
+    "id": "receive-mqtt-alert-out",
+    "type": "link in",
+    "z": "inventory-tab",
+    "name": "Cảnh báo",
+    "l": true,
+    "links": [
+      "send-process-secondary-mqtt-mqtt-alert-out",
+      "send-process-status-mqtt-alert-out",
+      "send-process-config-ack-mqtt-alert-out",
+      "send-process-telemetry-mqtt-alert-out"
+    ],
+    "wires": [
+      [
+        "mqtt-alert-out"
+      ]
+    ],
+    "x": 1490,
+    "y": 175,
+    "g": "group-destinations"
+  },
+  {
+    "id": "receive-mqtt-restock-out",
+    "type": "link in",
+    "z": "inventory-tab",
+    "name": "Yêu cầu nhập hàng",
+    "l": true,
+    "links": [
+      "send-process-secondary-mqtt-mqtt-restock-out",
+      "send-process-telemetry-mqtt-restock-out"
+    ],
+    "wires": [
+      [
+        "mqtt-restock-out"
+      ]
+    ],
+    "x": 1490,
+    "y": 260,
+    "g": "group-destinations"
+  },
+  {
+    "id": "receive-mqtt-restock-state-out",
+    "type": "link in",
+    "z": "inventory-tab",
+    "name": "Trạng thái đơn nhập",
+    "l": true,
+    "links": [
+      "send-process-secondary-mqtt-mqtt-restock-state-out",
+      "send-process-telemetry-mqtt-restock-state-out",
+      "send-seed-config-mqtt-restock-state-out",
+      "send-api-order-handler-mqtt-restock-state-out",
+      "send-process-restock-ack-mqtt-restock-state-out"
+    ],
+    "wires": [
+      [
+        "mqtt-restock-state-out"
+      ]
+    ],
+    "x": 1490,
+    "y": 345,
+    "g": "group-destinations"
+  },
+  {
+    "id": "receive-mqtt-config-out",
+    "type": "link in",
+    "z": "inventory-tab",
+    "name": "Cấu hình ESP32",
+    "l": true,
+    "links": [
+      "send-seed-config-mqtt-config-out",
+      "send-api-config-handler-mqtt-config-out",
+      "send-api-demo-rack-handler-mqtt-config-out"
+    ],
+    "wires": [
+      [
+        "mqtt-config-out"
+      ]
+    ],
+    "x": 1490,
+    "y": 430,
+    "g": "group-destinations"
+  },
+  {
+    "id": "receive-mqtt-wokwi-config-out",
+    "type": "link in",
+    "z": "inventory-tab",
+    "name": "Cấu hình Wokwi",
+    "l": true,
+    "links": [
+      "send-seed-config-mqtt-wokwi-config-out",
+      "send-api-config-handler-mqtt-wokwi-config-out",
+      "send-api-demo-rack-handler-mqtt-wokwi-config-out"
+    ],
+    "wires": [
+      [
+        "mqtt-wokwi-config-out"
+      ]
+    ],
+    "x": 1490,
+    "y": 515,
+    "g": "group-destinations"
+  },
+  {
+    "id": "receive-api-response",
+    "type": "link in",
+    "z": "inventory-tab",
+    "name": "Phản hồi HTTP",
+    "l": true,
+    "links": [
+      "send-api-config-handler-api-response",
+      "send-api-demo-rack-handler-api-response",
+      "send-api-get-handler-api-response",
+      "send-api-simulation-handler-api-response",
+      "send-api-order-handler-api-response"
+    ],
+    "wires": [
+      [
+        "api-response"
+      ]
+    ],
+    "x": 1490,
+    "y": 600,
+    "g": "group-destinations"
+  },
+  {
+    "id": "send-process-secondary-mqtt-mqtt-state-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Trạng thái khay",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-state-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 65,
+    "g": "group-sensing"
+  },
+  {
+    "id": "send-process-secondary-mqtt-mqtt-alert-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Cảnh báo",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-alert-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 120,
+    "g": "group-sensing"
+  },
+  {
+    "id": "send-process-secondary-mqtt-mqtt-restock-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Yêu cầu nhập hàng",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-restock-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 175,
+    "g": "group-sensing"
+  },
+  {
+    "id": "send-process-secondary-mqtt-mqtt-restock-state-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Trạng thái đơn nhập",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-restock-state-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 230,
+    "g": "group-sensing"
+  },
+  {
+    "id": "send-process-status-mqtt-state-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Trạng thái khay",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-state-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 305,
+    "g": "group-sensing"
+  },
+  {
+    "id": "send-process-status-mqtt-alert-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Cảnh báo",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-alert-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 360,
+    "g": "group-sensing"
+  },
+  {
+    "id": "send-process-config-ack-mqtt-state-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Trạng thái khay",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-state-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 435,
+    "g": "group-sensing"
+  },
+  {
+    "id": "send-process-config-ack-mqtt-alert-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Cảnh báo",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-alert-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 490,
+    "g": "group-sensing"
+  },
+  {
+    "id": "send-process-telemetry-mqtt-state-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Trạng thái khay",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-state-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 550,
+    "g": "group-sensing"
+  },
+  {
+    "id": "send-process-telemetry-mqtt-alert-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Cảnh báo",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-alert-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 605,
+    "g": "group-sensing"
+  },
+  {
+    "id": "send-process-telemetry-mqtt-restock-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Yêu cầu nhập hàng",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-restock-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 660,
+    "g": "group-sensing"
+  },
+  {
+    "id": "send-process-telemetry-mqtt-restock-state-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Trạng thái đơn nhập",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-restock-state-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 715,
+    "g": "group-sensing"
+  },
+  {
+    "id": "send-seed-config-mqtt-config-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Cấu hình ESP32",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-config-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 805,
+    "g": "group-configuration"
+  },
+  {
+    "id": "send-seed-config-mqtt-wokwi-config-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Cấu hình Wokwi",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-wokwi-config-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 860,
+    "g": "group-configuration"
+  },
+  {
+    "id": "send-seed-config-mqtt-state-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Trạng thái khay",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-state-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 915,
+    "g": "group-configuration"
+  },
+  {
+    "id": "send-seed-config-mqtt-restock-state-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Trạng thái đơn nhập",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-restock-state-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 970,
+    "g": "group-configuration"
+  },
+  {
+    "id": "send-api-config-handler-mqtt-config-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Cấu hình ESP32",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-config-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 1025,
+    "g": "group-configuration"
+  },
+  {
+    "id": "send-api-config-handler-mqtt-wokwi-config-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Cấu hình Wokwi",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-wokwi-config-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 1080,
+    "g": "group-configuration"
+  },
+  {
+    "id": "send-api-config-handler-api-response",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Phản hồi HTTP",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-api-response"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 1135,
+    "g": "group-configuration"
+  },
+  {
+    "id": "send-api-config-handler-mqtt-state-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Trạng thái khay",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-state-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 1190,
+    "g": "group-configuration"
+  },
+  {
+    "id": "send-api-demo-rack-handler-mqtt-config-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Cấu hình ESP32",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-config-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 1245,
+    "g": "group-configuration"
+  },
+  {
+    "id": "send-api-demo-rack-handler-mqtt-wokwi-config-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Cấu hình Wokwi",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-wokwi-config-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 1300,
+    "g": "group-configuration"
+  },
+  {
+    "id": "send-api-demo-rack-handler-api-response",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Phản hồi HTTP",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-api-response"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 1355,
+    "g": "group-configuration"
+  },
+  {
+    "id": "send-api-demo-rack-handler-mqtt-state-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Trạng thái khay",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-state-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 1410,
+    "g": "group-configuration"
+  },
+  {
+    "id": "send-api-get-handler-api-response",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Phản hồi HTTP",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-api-response"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 1540,
+    "g": "group-applications"
+  },
+  {
+    "id": "send-api-simulation-handler-api-response",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Phản hồi HTTP",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-api-response"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 1730,
+    "g": "group-applications"
+  },
+  {
+    "id": "send-api-order-handler-mqtt-restock-state-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Trạng thái đơn nhập",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-restock-state-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 1880,
+    "g": "group-applications"
+  },
+  {
+    "id": "send-api-order-handler-api-response",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Phản hồi HTTP",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-api-response"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 1935,
+    "g": "group-applications"
+  },
+  {
+    "id": "send-process-restock-ack-mqtt-restock-state-out",
+    "type": "link out",
+    "z": "inventory-tab",
+    "name": "Trạng thái đơn nhập",
+    "l": true,
+    "mode": "link",
+    "links": [
+      "receive-mqtt-restock-state-out"
+    ],
+    "wires": [],
+    "x": 1090,
+    "y": 2025,
+    "g": "group-applications"
+  },
+  {
+    "id": "group-sensing",
+    "type": "group",
+    "z": "inventory-tab",
+    "name": "Dữ liệu cân và trạng thái",
+    "style": {
+      "stroke": "#b7cbe4",
+      "fill": "#f7faff",
+      "label": true,
+      "color": "#344052"
+    },
+    "nodes": [
+      "mqtt-wokwi-telemetry-in",
+      "process-secondary-mqtt",
+      "legacy-presence-tick",
+      "mqtt-wokwi-status-in",
+      "mqtt-status-in",
+      "process-status",
+      "mqtt-wokwi-config-ack-in",
+      "mqtt-config-ack-in",
+      "process-config-ack",
+      "mqtt-telemetry-in",
+      "process-telemetry",
+      "send-process-secondary-mqtt-mqtt-state-out",
+      "send-process-secondary-mqtt-mqtt-alert-out",
+      "send-process-secondary-mqtt-mqtt-restock-out",
+      "send-process-secondary-mqtt-mqtt-restock-state-out",
+      "send-process-status-mqtt-state-out",
+      "send-process-status-mqtt-alert-out",
+      "send-process-config-ack-mqtt-state-out",
+      "send-process-config-ack-mqtt-alert-out",
+      "send-process-telemetry-mqtt-state-out",
+      "send-process-telemetry-mqtt-alert-out",
+      "send-process-telemetry-mqtt-restock-out",
+      "send-process-telemetry-mqtt-restock-state-out",
+      "debug-five-wokwi-telemetry"
+    ],
+    "x": 30,
+    "y": 28,
+    "w": 1300,
+    "h": 735
+  },
+  {
+    "id": "group-configuration",
+    "type": "group",
+    "z": "inventory-tab",
+    "name": "Khởi tạo và cấu hình",
+    "style": {
+      "stroke": "#bad5c3",
+      "fill": "#f6fbf7",
+      "label": true,
+      "color": "#344052"
+    },
+    "nodes": [
+      "seed-store",
+      "seed-config",
+      "api-put-config",
+      "api-config-handler",
+      "api-put-demo-rack",
+      "api-demo-rack-handler",
+      "send-seed-config-mqtt-config-out",
+      "send-seed-config-mqtt-wokwi-config-out",
+      "send-seed-config-mqtt-state-out",
+      "send-seed-config-mqtt-restock-state-out",
+      "send-api-config-handler-mqtt-config-out",
+      "send-api-config-handler-mqtt-wokwi-config-out",
+      "send-api-config-handler-api-response",
+      "send-api-config-handler-mqtt-state-out",
+      "send-api-demo-rack-handler-mqtt-config-out",
+      "send-api-demo-rack-handler-mqtt-wokwi-config-out",
+      "send-api-demo-rack-handler-api-response",
+      "send-api-demo-rack-handler-mqtt-state-out"
+    ],
+    "x": 30,
+    "y": 777,
+    "w": 1300,
+    "h": 675
+  },
+  {
+    "id": "group-applications",
+    "type": "group",
+    "z": "inventory-tab",
+    "name": "Web App và Home Assistant",
+    "style": {
+      "stroke": "#d4c7e5",
+      "fill": "#fcf9ff",
+      "label": true,
+      "color": "#344052"
+    },
+    "nodes": [
+      "api-get",
+      "api-get-handler",
+      "api-simulation",
+      "api-simulation-handler",
+      "mqtt-sim-telemetry-out",
+      "mqtt-sim-status-out",
+      "mqtt-wokwi-load-out",
+      "api-orders-patch",
+      "api-order-handler",
+      "mqtt-restock-ack-in",
+      "process-restock-ack",
+      "send-api-get-handler-api-response",
+      "send-api-simulation-handler-api-response",
+      "send-api-order-handler-mqtt-restock-state-out",
+      "send-api-order-handler-api-response",
+      "send-process-restock-ack-mqtt-restock-state-out"
+    ],
+    "x": 30,
+    "y": 1480,
+    "w": 1300,
+    "h": 588
+  },
+  {
+    "id": "group-destinations",
+    "type": "group",
+    "z": "inventory-tab",
+    "name": "Các node nhận dùng chung",
+    "style": {
+      "stroke": "#d3cfbe",
+      "fill": "#fffdf7",
+      "label": true,
+      "color": "#344052"
+    },
+    "nodes": [
+      "receive-mqtt-state-out",
+      "mqtt-state-out",
+      "receive-mqtt-alert-out",
+      "mqtt-alert-out",
+      "receive-mqtt-restock-out",
+      "mqtt-restock-out",
+      "receive-mqtt-restock-state-out",
+      "mqtt-restock-state-out",
+      "receive-mqtt-config-out",
+      "mqtt-config-out",
+      "receive-mqtt-wokwi-config-out",
+      "mqtt-wokwi-config-out",
+      "receive-api-response",
+      "api-response",
+      "debug-five-tray-state"
+    ],
+    "x": 1355,
+    "y": 28,
+    "w": 676,
+    "h": 622
+  },
+  {
+    "id": "debug-five-wokwi-telemetry",
+    "type": "debug",
+    "z": "inventory-tab",
+    "g": "group-sensing",
+    "name": "Bản tin cân từ Wokwi",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "true",
+    "targetType": "full",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 660,
+    "y": 72,
+    "wires": []
+  },
+  {
+    "id": "debug-five-tray-state",
+    "type": "debug",
+    "z": "inventory-tab",
+    "g": "group-destinations",
+    "name": "Trạng thái khay sau xử lý",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "true",
+    "targetType": "full",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 1810,
+    "y": 132,
     "wires": []
   }
 ]

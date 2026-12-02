@@ -1,0 +1,11 @@
+{
+  "name": "nhom10-iot-mqtt",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node broker.cjs"
+  },
+  "dependencies": {
+    "aedes": "0.51.3"
+  }
+}
