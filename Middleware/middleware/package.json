@@ -1,0 +1,12 @@
+{
+  "name": "nhom10-iot-middleware",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node-red --settings settings.js --userDir .runtime",
+    "test": "node --test ../test/inventory.test.js"
+  },
+  "dependencies": {
+    "node-red": "4.1.7"
+  }
+}

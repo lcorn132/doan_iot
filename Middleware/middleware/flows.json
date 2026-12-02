@@ -1,0 +1,635 @@
+[
+  {
+    "id": "inventory-tab",
+    "type": "tab",
+    "label": "Kệ hàng thông minh",
+    "disabled": false,
+    "info": ""
+  },
+  {
+    "id": "mqtt-local",
+    "type": "mqtt-broker",
+    "name": "Mosquitto nội bộ",
+    "broker": "${INVENTORY_MQTT_HOST}",
+    "port": "${INVENTORY_MQTT_PORT}",
+    "clientid": "node-red-inventory",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "system/middleware/status",
+    "birthQos": "1",
+    "birthPayload": "online",
+    "birthMsg": {},
+    "closeTopic": "system/middleware/status",
+    "closeQos": "1",
+    "closePayload": "offline",
+    "closeMsg": {},
+    "willTopic": "system/middleware/status",
+    "willQos": "1",
+    "willPayload": "offline",
+    "willMsg": {},
+    "userProps": "",
+    "sessionExpiry": ""
+  },
+  {
+    "id": "mqtt-wokwi",
+    "type": "mqtt-broker",
+    "name": "Broker Wokwi công cộng",
+    "broker": "${WOKWI_MQTT_HOST}",
+    "port": "${WOKWI_MQTT_PORT}",
+    "clientid": "rack30-wokwi-bridge-a6c13d8e",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "",
+    "birthQos": "0",
+    "birthPayload": "",
+    "birthMsg": {},
+    "closeTopic": "",
+    "closeQos": "0",
+    "closePayload": "",
+    "closeMsg": {},
+    "willTopic": "",
+    "willQos": "0",
+    "willPayload": "",
+    "willMsg": {},
+    "userProps": "",
+    "sessionExpiry": ""
+  },
+  {
+    "id": "seed-store",
+    "type": "inject",
+    "z": "inventory-tab",
+    "name": "Khởi tạo khay mẫu & phát cấu hình ban đầu",
+    "props": [],
+    "repeat": "",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 1,
+    "topic": "",
+    "x": 250,
+    "y": 80,
+    "wires": [
+      [
+        "seed-config"
+      ]
+    ]
+  },
+  {
+    "id": "seed-config",
+    "type": "function",
+    "z": "inventory-tab",
+    "name": "Lưu trạng thái tồn kho ban đầu",
+    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nglobal.set('inventoryStore', store);\nconst config = store.configs[service.DEFAULT_TRAY_ID];\nconst localConfig = { topic: `inventory/${config.id}/config/set`, payload: { schema: '1', ...config }, retain: true, qos: 1 };\nconst wokwiConfig = { topic: 'rack30/wokwi/a6c13d8e/config/set', payload: { schema: '1', ...config }, retain: true, qos: 1 };\nreturn [localConfig, wokwiConfig];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 685,
+    "y": 80,
+    "wires": [
+      [
+        "mqtt-config-out"
+      ],
+      [
+        "mqtt-wokwi-config-out"
+      ]
+    ]
+  },
+  {
+    "id": "mqtt-telemetry-in",
+    "type": "mqtt in",
+    "z": "inventory-tab",
+    "name": "Dữ liệu cân từ ESP32 (Telemetry)",
+    "topic": "inventory/tray-demo/telemetry",
+    "qos": "1",
+    "datatype": "json",
+    "broker": "mqtt-local",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 250,
+    "y": 160,
+    "wires": [
+      [
+        "process-telemetry"
+      ]
+    ]
+  },
+  {
+    "id": "process-telemetry",
+    "type": "function",
+    "z": "inventory-tab",
+    "name": "Kiểm tra dữ liệu, tính tồn kho & áp dụng Luật cảnh báo",
+    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst result = service.processTelemetry(store, msg.topic, msg.payload);\nglobal.set('inventoryStore', result.store);\nconst publish = (item) => item ? { ...item, qos: 1 } : null;\nreturn [publish(result.stateMessage), publish(result.alertMessage), publish(result.restockMessage), publish(result.restockStateMessage)];",
+    "outputs": 4,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 685,
+    "y": 160,
+    "wires": [
+      [
+        "mqtt-state-out"
+      ],
+      [
+        "mqtt-alert-out"
+      ],
+      [
+        "mqtt-restock-out"
+      ],
+      [
+        "mqtt-restock-state-out"
+      ]
+    ]
+  },
+  {
+    "id": "mqtt-status-in",
+    "type": "mqtt in",
+    "z": "inventory-tab",
+    "name": "Trạng thái thiết bị Online/Offline (LWT)",
+    "topic": "inventory/tray-demo/status",
+    "qos": "1",
+    "datatype": "json",
+    "broker": "mqtt-local",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 250,
+    "y": 240,
+    "wires": [
+      [
+        "process-status"
+      ]
+    ]
+  },
+  {
+    "id": "mqtt-config-ack-in",
+    "type": "mqtt in",
+    "z": "inventory-tab",
+    "name": "Nhận xác nhận cấu hình từ ESP32 (ACK)",
+    "topic": "inventory/tray-demo/config/ack",
+    "qos": "1",
+    "datatype": "json",
+    "broker": "mqtt-local",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 250,
+    "y": 300,
+    "wires": [
+      [
+        "process-config-ack"
+      ]
+    ]
+  },
+  {
+    "id": "process-config-ack",
+    "type": "function",
+    "z": "inventory-tab",
+    "name": "Theo dõi ACK & cảnh báo nếu bị từ chối",
+    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst result = service.processConfigAck(store, msg.topic, msg.payload);\nglobal.set('inventoryStore', result.store);\nreturn [result.stateMessage ? { ...result.stateMessage, qos: 1 } : null, result.alertMessage ? { ...result.alertMessage, qos: 1 } : null];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 685,
+    "y": 300,
+    "wires": [
+      [
+        "mqtt-state-out"
+      ],
+      [
+        "mqtt-alert-out"
+      ]
+    ]
+  },
+  {
+    "id": "process-status",
+    "type": "function",
+    "z": "inventory-tab",
+    "name": "Xử lý chuyển trạng thái Online/Offline (Luật 2)",
+    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst result = service.processDeviceStatus(store, msg.topic, msg.payload);\nglobal.set('inventoryStore', result.store);\nconst publish = (item) => item ? { ...item, qos: 1 } : null;\nreturn [publish(result.stateMessage), publish(result.alertMessage)];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 685,
+    "y": 240,
+    "wires": [
+      [
+        "mqtt-state-out"
+      ],
+      [
+        "mqtt-alert-out"
+      ]
+    ]
+  },
+  {
+    "id": "mqtt-state-out",
+    "type": "mqtt out",
+    "z": "inventory-tab",
+    "name": "Xuất trạng thái khay chuẩn hóa (MQTT Retain)",
+    "topic": "",
+    "qos": "1",
+    "retain": "",
+    "broker": "mqtt-local",
+    "x": 1130,
+    "y": 160,
+    "wires": []
+  },
+  {
+    "id": "mqtt-alert-out",
+    "type": "mqtt out",
+    "z": "inventory-tab",
+    "name": "Xuất sự kiện cảnh báo (Alert events)",
+    "topic": "",
+    "qos": "1",
+    "retain": "",
+    "broker": "mqtt-local",
+    "x": 1130,
+    "y": 220,
+    "wires": []
+  },
+  {
+    "id": "mqtt-restock-out",
+    "type": "mqtt out",
+    "z": "inventory-tab",
+    "name": "Xuất yêu cầu nhập hàng mô phỏng",
+    "topic": "",
+    "qos": "1",
+    "retain": "",
+    "broker": "mqtt-local",
+    "x": 1130,
+    "y": 280,
+    "wires": []
+  },
+  {
+    "id": "mqtt-restock-state-out",
+    "type": "mqtt out",
+    "z": "inventory-tab",
+    "name": "Lưu trạng thái đơn nhập hàng",
+    "topic": "",
+    "qos": "1",
+    "retain": "",
+    "broker": "mqtt-local",
+    "x": 1130,
+    "y": 315,
+    "wires": []
+  },
+  {
+    "id": "mqtt-config-out",
+    "type": "mqtt out",
+    "z": "inventory-tab",
+    "name": "Gửi cấu hình xuống ESP32 (Downlink)",
+    "topic": "",
+    "qos": "1",
+    "retain": "",
+    "broker": "mqtt-local",
+    "x": 1130,
+    "y": 365,
+    "wires": []
+  },
+  {
+    "id": "mqtt-wokwi-load-out",
+    "type": "mqtt out",
+    "z": "inventory-tab",
+    "name": "Điều khiển tải Wokwi (Topic công cộng)",
+    "topic": "",
+    "qos": "1",
+    "retain": "",
+    "broker": "mqtt-wokwi",
+    "x": 1130,
+    "y": 650,
+    "wires": []
+  },
+  {
+    "id": "mqtt-wokwi-config-out",
+    "type": "mqtt out",
+    "z": "inventory-tab",
+    "name": "Gửi cấu hình xuống Wokwi (Topic công cộng)",
+    "topic": "",
+    "qos": "1",
+    "retain": "",
+    "broker": "mqtt-wokwi",
+    "x": 1130,
+    "y": 415,
+    "wires": []
+  },
+  {
+    "id": "api-get",
+    "type": "http in",
+    "z": "inventory-tab",
+    "name": "GET Danh sách khay, cảnh báo, đơn hàng",
+    "url": "/api/:resource",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 250,
+    "y": 440,
+    "wires": [
+      [
+        "api-get-handler"
+      ]
+    ]
+  },
+  {
+    "id": "api-get-handler",
+    "type": "function",
+    "z": "inventory-tab",
+    "name": "Xử lý truy vấn dữ liệu API",
+    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst resource = msg.req.params.resource;\nconst trays = Object.values(store.configs).map((config) => ({ ...config, ...(store.trays[config.id] || { id: config.id, online: false, health: 'awaiting_data', isLowStock: false, actuatorLed: 'off' }) }));\nconst data = {\n  health: { ok: true, service: 'inventory-middleware' },\n  trays,\n  alerts: store.alerts,\n  orders: store.orders,\n};\nif (!Object.hasOwn(data, resource)) {\n  msg.statusCode = 404;\n  msg.payload = { error: 'Unknown API resource' };\n} else {\n  msg.statusCode = 200;\n  msg.payload = data[resource];\n}\nmsg.headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 685,
+    "y": 440,
+    "wires": [
+      [
+        "api-response"
+      ]
+    ]
+  },
+  {
+    "id": "api-put-config",
+    "type": "http in",
+    "z": "inventory-tab",
+    "name": "PUT Cập nhật cấu hình khay",
+    "url": "/api/trays/:trayId/config",
+    "method": "put",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 250,
+    "y": 520,
+    "wires": [
+      [
+        "api-config-handler"
+      ]
+    ]
+  },
+  {
+    "id": "api-config-handler",
+    "type": "function",
+    "z": "inventory-tab",
+    "name": "Kiểm tra cấu hình & gửi lệnh MQTT",
+    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\ntry {\n  const result = service.updateTrayConfig(store, msg.req.params.trayId, msg.payload || {});\n  global.set('inventoryStore', result.store);\n  const configPayload = { schema: '1', ...result.config };\n  const downlink = { topic: `inventory/${result.config.id}/config/set`, payload: configPayload, qos: 1, retain: true };\n  const wokwiDownlink = { topic: 'rack30/wokwi/a6c13d8e/config/set', payload: configPayload, qos: 1, retain: true };\n  const response = { ...msg, statusCode: 200, payload: { config: result.config, published: true }, headers: { 'content-type': 'application/json; charset=utf-8' } };\n  return [downlink, wokwiDownlink, response];\n} catch (error) {\n  const response = { ...msg, statusCode: 400, payload: { error: error.message }, headers: { 'content-type': 'application/json; charset=utf-8' } };\n  return [null, null, response];\n}",
+    "outputs": 3,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 685,
+    "y": 520,
+    "wires": [
+      [
+        "mqtt-config-out"
+      ],
+      [
+        "mqtt-wokwi-config-out"
+      ],
+      [
+        "api-response"
+      ]
+    ]
+  },
+  {
+    "id": "api-simulation",
+    "type": "http in",
+    "z": "inventory-tab",
+    "name": "POST Sự kiện cảm biến / Giả lập",
+    "url": "/api/simulation",
+    "method": "post",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 250,
+    "y": 600,
+    "wires": [
+      [
+        "api-simulation-handler"
+      ]
+    ]
+  },
+  {
+    "id": "api-simulation-handler",
+    "type": "function",
+    "z": "inventory-tab",
+    "name": "Sinh dữ liệu giả lập & kịch bản chấp hành",
+    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\ntry {\n  const input = msg.payload || {};\n  const result = service.createSimulationPayload(store, input);\n  const telemetry = input.online === false ? null : { topic: `inventory/${result.trayId}/telemetry`, payload: result.telemetry, qos: 1 };\n  const status = { topic: `inventory/${result.trayId}/status`, payload: result.status, qos: 1 };\n  const response = { ...msg, statusCode: 202, payload: { accepted: true, trayId: result.trayId, scenario: input.online === false ? 'device_offline' : result.telemetry.sensorValid ? 'telemetry' : 'sensor_error' }, headers: { 'content-type': 'application/json; charset=utf-8' } };\n  const wokwiLoad = input.online === false ? null : { topic: 'rack30/wokwi/a6c13d8e/load', payload: { schema: '1', sensorValid: result.telemetry.sensorValid !== false, grossWeightGrams: Number(result.telemetry.grossWeightGrams || 0) }, qos: 1 };\n  return [telemetry, status, response, wokwiLoad];\n} catch (error) {\n  const response = { ...msg, statusCode: 400, payload: { error: error.message }, headers: { 'content-type': 'application/json; charset=utf-8' } };\n  return [null, null, response, null];\n}",
+    "outputs": 4,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 685,
+    "y": 600,
+    "wires": [
+      [
+        "mqtt-sim-telemetry-out"
+      ],
+      [
+        "mqtt-sim-status-out"
+      ],
+      [
+        "api-response"
+      ],
+      [
+        "mqtt-wokwi-load-out"
+      ]
+    ]
+  },
+  {
+    "id": "mqtt-sim-telemetry-out",
+    "type": "mqtt out",
+    "z": "inventory-tab",
+    "name": "Giả lập: Gửi dữ liệu cân (Telemetry)",
+    "topic": "",
+    "qos": "1",
+    "retain": "",
+    "broker": "mqtt-local",
+    "x": 1130,
+    "y": 540,
+    "wires": []
+  },
+  {
+    "id": "mqtt-sim-status-out",
+    "type": "mqtt out",
+    "z": "inventory-tab",
+    "name": "Giả lập: Gửi trạng thái thiết bị",
+    "topic": "",
+    "qos": "1",
+    "retain": "",
+    "broker": "mqtt-local",
+    "x": 1130,
+    "y": 600,
+    "wires": []
+  },
+  {
+    "id": "api-orders-patch",
+    "type": "http in",
+    "z": "inventory-tab",
+    "name": "PATCH Cập nhật trạng thái đơn nhập hàng",
+    "url": "/api/orders/:orderId",
+    "method": "patch",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 250,
+    "y": 680,
+    "wires": [
+      [
+        "api-order-handler"
+      ]
+    ]
+  },
+  {
+    "id": "api-order-handler",
+    "type": "function",
+    "z": "inventory-tab",
+    "name": "Xử lý vòng đời đơn nhập hàng",
+    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\ntry {\n  const result = service.updateOrderStatus(store, msg.req.params.orderId, msg.payload && msg.payload.status);\n  global.set('inventoryStore', result.store);\n  const state = { ...result.stateMessage, qos: 1, retain: true };\n  const response = { ...msg, statusCode: 200, payload: result.order, headers: { 'content-type': 'application/json; charset=utf-8' } };\n  return [state, response];\n} catch (error) {\n  const response = { ...msg, statusCode: error.message.startsWith('Unknown') ? 404 : 400, payload: { error: error.message }, headers: { 'content-type': 'application/json; charset=utf-8' } };\n  return [null, response];\n}",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 685,
+    "y": 680,
+    "wires": [
+      [
+        "mqtt-restock-state-out"
+      ],
+      [
+        "api-response"
+      ]
+    ]
+  },
+  {
+    "id": "api-response",
+    "type": "http response",
+    "z": "inventory-tab",
+    "name": "Trả phản hồi JSON API",
+    "statusCode": "",
+    "headers": {},
+    "x": 1130,
+    "y": 465,
+    "wires": []
+  },
+  {
+    "id": "mqtt-wokwi-telemetry-in",
+    "type": "mqtt in",
+    "z": "inventory-tab",
+    "name": "Uplink: số cân Wokwi",
+    "topic": "rack30/wokwi/a6c13d8e/telemetry",
+    "qos": "1",
+    "datatype": "json",
+    "broker": "mqtt-wokwi",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 250,
+    "y": 780,
+    "wires": [
+      [
+        "normalize-wokwi-uplink"
+      ]
+    ]
+  },
+  {
+    "id": "mqtt-wokwi-status-in",
+    "type": "mqtt in",
+    "z": "inventory-tab",
+    "name": "Uplink: trạng thái Wokwi",
+    "topic": "rack30/wokwi/a6c13d8e/status",
+    "qos": "1",
+    "datatype": "json",
+    "broker": "mqtt-wokwi",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 250,
+    "y": 855,
+    "wires": [
+      [
+        "normalize-wokwi-uplink"
+      ]
+    ]
+  },
+  {
+    "id": "mqtt-wokwi-config-ack-in",
+    "type": "mqtt in",
+    "z": "inventory-tab",
+    "name": "Uplink: xác nhận cấu hình Wokwi",
+    "topic": "rack30/wokwi/a6c13d8e/config/ack",
+    "qos": "1",
+    "datatype": "json",
+    "broker": "mqtt-wokwi",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 250,
+    "y": 930,
+    "wires": [
+      [
+        "normalize-wokwi-uplink"
+      ]
+    ]
+  },
+  {
+    "id": "normalize-wokwi-uplink",
+    "type": "function",
+    "z": "inventory-tab",
+    "name": "Chuẩn hóa dữ liệu Wokwi",
+    "func": "const service = global.get('inventory');\nconst store = global.get('inventoryStore') || service.createInitialStore();\nconst result = service.normalizeWokwiUplink(store, msg.topic, msg.payload, msg.retain);\nglobal.set('inventoryStore', result.store);\nreturn result.message;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 685,
+    "y": 855,
+    "wires": [
+      [
+        "mqtt-wokwi-uplink-out"
+      ]
+    ]
+  },
+  {
+    "id": "mqtt-wokwi-uplink-out",
+    "type": "mqtt out",
+    "z": "inventory-tab",
+    "name": "Chuyển dữ liệu Wokwi vào Mosquitto",
+    "topic": "",
+    "qos": "1",
+    "retain": "",
+    "broker": "mqtt-local",
+    "x": 1130,
+    "y": 855,
+    "wires": []
+  }
+]
